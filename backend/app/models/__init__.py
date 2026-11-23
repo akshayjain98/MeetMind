@@ -1,0 +1,33 @@
+"""Import every model so ``Base.metadata`` is complete (Alembic autogenerate relies on this)."""
+
+from app.models.answer import AIAnswer
+from app.models.document import ProjectDocument
+from app.models.enums import (
+    AnswerStatus,
+    AudioSource,
+    DocumentStatus,
+    KnowledgeSourceType,
+    MeetingStatus,
+    SpeakerRole,
+)
+from app.models.knowledge import ProjectKnowledge
+from app.models.meeting import Meeting
+from app.models.profile import UserProfile
+from app.models.project import Project
+from app.models.transcript import TranscriptSegment
+
+__all__ = [
+    "AIAnswer",
+    "AnswerStatus",
+    "AudioSource",
+    "DocumentStatus",
+    "KnowledgeSourceType",
+    "Meeting",
+    "MeetingStatus",
+    "Project",
+    "ProjectDocument",
+    "ProjectKnowledge",
+    "SpeakerRole",
+    "TranscriptSegment",
+    "UserProfile",
+]
