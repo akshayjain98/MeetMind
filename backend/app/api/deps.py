@@ -1,0 +1,135 @@
+"""Dependency-injection wiring. Tests override these via ``app.dependency_overrides``.
+
+Long-lived objects (engine, signer, ticket store) are created once in the app factory or lifespan
+and live on ``app.state``. Request-scoped objects (session, repositories, services) are built per
+request here.
+"""
+
+import uuid
+from collections.abc import AsyncIterator
+from typing import Annotated
+
+from fastapi import Depends, Request, WebSocket, WebSocketException, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import Settings
+from app.core.errors import NotFoundError, UnauthenticatedError
+from app.core.security import PasswordHasher, SessionSigner, WebSocketTicketStore
+from app.models import Project, UserProfile
+from app.repositories.profile import ProfileRepository
+from app.repositories.project import ProjectRepository
+from app.services.auth import AuthService
+
+# ------------------------------------------------------------ app-scoped singletons
+
+
+def get_settings(request: Request) -> Settings:
+    settings: Settings = request.app.state.settings
+    return settings
+
+
+def get_password_hasher(request: Request) -> PasswordHasher:
+    hasher: PasswordHasher = request.app.state.password_hasher
+    return hasher
+
+
+def get_session_signer(request: Request) -> SessionSigner:
+    signer: SessionSigner = request.app.state.session_signer
+    return signer
+
+
+def get_ws_ticket_store(request: Request) -> WebSocketTicketStore:
+    store: WebSocketTicketStore = request.app.state.ws_tickets
+    return store
+
+
+SettingsDep = Annotated[Settings, Depends(get_settings)]
+SignerDep = Annotated[SessionSigner, Depends(get_session_signer)]
+TicketStoreDep = Annotated[WebSocketTicketStore, Depends(get_ws_ticket_store)]
+
+# ------------------------------------------------------------ request-scoped
+
+
+async def get_db_session(request: Request) -> AsyncIterator[AsyncSession]:
+    """One session per request. Services commit explicitly; anything uncommitted rolls back."""
+    async with request.app.state.session_factory() as session:
+        yield session
+
+
+SessionDep = Annotated[AsyncSession, Depends(get_db_session)]
+
+
+def get_profile_repository(session: SessionDep) -> ProfileRepository:
+    return ProfileRepository(session)
+
+
+def get_project_repository(session: SessionDep) -> ProjectRepository:
+    return ProjectRepository(session)
+
+
+ProfileRepoDep = Annotated[ProfileRepository, Depends(get_profile_repository)]
+ProjectRepoDep = Annotated[ProjectRepository, Depends(get_project_repository)]
+
+
+def get_auth_service(
+    session: SessionDep,
+    profiles: ProfileRepoDep,
+    hasher: Annotated[PasswordHasher, Depends(get_password_hasher)],
+) -> AuthService:
+    return AuthService(session, profiles, hasher)
+
+
+AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
+
+# ------------------------------------------------------------ authentication
+
+
+async def get_current_profile(
+    request: Request, settings: SettingsDep, signer: SignerDep, profiles: ProfileRepoDep
+) -> UserProfile:
+    token = request.cookies.get(settings.session_cookie_name)
+    profile_id = signer.unsign(token) if token else None
+    profile = await profiles.get(profile_id) if profile_id else None
+    if profile is None:
+        raise UnauthenticatedError("Authentication required.")
+    return profile
+
+
+CurrentProfile = Annotated[UserProfile, Depends(get_current_profile)]
+
+# ------------------------------------------------------------ authorization
+
+
+async def get_owned_project(
+    project_id: uuid.UUID, profile: CurrentProfile, projects: ProjectRepoDep
+) -> Project:
+    """Resolve ``{project_id}`` path params. Anything not owned by the caller is a 404."""
+    project = await projects.get_owned(project_id, profile.id)
+    if project is None:
+        raise NotFoundError("Project not found.")
+    return project
+
+
+OwnedProject = Annotated[Project, Depends(get_owned_project)]
+
+# ------------------------------------------------------------ websocket
+
+
+def get_ws_ticket_store_ws(websocket: WebSocket) -> WebSocketTicketStore:
+    store: WebSocketTicketStore = websocket.app.state.ws_tickets
+    return store
+
+
+async def get_websocket_profile_id(
+    websocket: WebSocket,
+    tickets: Annotated[WebSocketTicketStore, Depends(get_ws_ticket_store_ws)],
+) -> uuid.UUID:
+    """Authenticate a WS upgrade from its ``?ticket=``. Origin is enforced by middleware."""
+    ticket = websocket.query_params.get("ticket")
+    profile_id = tickets.consume(ticket) if ticket else None
+    if profile_id is None:
+        raise WebSocketException(code=status.WS_1008_POLICY_VIOLATION, reason="invalid ticket")
+    return profile_id
+
+
+WebSocketProfileId = Annotated[uuid.UUID, Depends(get_websocket_profile_id)]

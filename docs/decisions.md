@@ -49,3 +49,34 @@ Reproducible, isolated from any host Postgres on 5432, and not reachable from th
 ### D11. Schema drift is a test failure
 `tests/integration/test_migrations.py` runs Alembic's `compare_metadata` against a migrated DB and
 round-trips downgrade → upgrade. A model change without a migration breaks CI.
+
+### D12. Local account credentials live on `user_profiles`
+The profile is already the authorization principal (D7), so it carries `username` and
+`password_hash` rather than adding a separate accounts table. Migration 0002.
+
+### D13. Stateless signed session cookie instead of server-side sessions
+No session table and nothing to clean up. **Trade-off:** logout can't revoke a stolen token before
+its 12 h expiry. Acceptable for a loopback-only, single-user app. Switch to server-side sessions if
+MeetMind is ever reachable remotely.
+
+### D14. WebSocket auth uses single-use tickets, not the cookie
+Browsers can't set headers on WS upgrades, and cookie-only WS auth is vulnerable to cross-site WS
+hijacking. A 30 s single-use ticket from an authenticated, Origin-checked REST call, plus an Origin
+check on the upgrade, closes that gap. Tickets are held in memory, which assumes one backend process.
+
+### D15. Pure-ASGI middleware, not `BaseHTTPMiddleware`
+Request-context and origin checks must cover WebSocket upgrades and must not buffer streaming
+responses (answers will stream). Pure ASGI does both.
+
+### D16. Services commit explicitly
+FastAPI has changed when yield-dependency teardown runs relative to sending the response, so commit
+timing isn't left to the dependency. Services call `commit()`, and the request session rolls back
+anything left over.
+
+### D17. API tests hit the real app and the real database
+They use the real middleware stack, the real lifespan and real commits, with tables truncated
+around each test. Model tests keep using rollback-only transactions. WebSocket tests use Starlette's
+TestClient, since httpx has no WS support.
+
+### Known gaps (deliberately deferred)
+- No login rate limiting / lockout. Low risk on loopback; revisit if exposure changes.

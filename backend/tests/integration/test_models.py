@@ -34,8 +34,18 @@ def sha(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
 
 
+def make_profile(**overrides: Any) -> UserProfile:
+    values: dict[str, Any] = {
+        "username": f"user-{uuid.uuid4().hex[:12]}",
+        "password_hash": "not-a-real-hash",
+        "full_name": "Test User",
+    }
+    values.update(overrides)
+    return UserProfile(**values)
+
+
 async def make_project(session: AsyncSession, name: str = "Payments Platform") -> Project:
-    profile = UserProfile(full_name="Test User")
+    profile = make_profile()
     project = Project(profile=profile, name=name, technologies=["FastAPI", "PostgreSQL"])
     session.add(project)
     await session.flush()
@@ -105,7 +115,10 @@ async def test_full_object_graph_with_server_defaults(session: AsyncSession) -> 
 
 async def test_jsonb_server_defaults_apply_to_raw_inserts(session: AsyncSession) -> None:
     profile_id = await session.scalar(
-        text("INSERT INTO user_profiles (full_name) VALUES ('Raw') RETURNING id")
+        text(
+            "INSERT INTO user_profiles (username, password_hash, full_name) "
+            "VALUES ('raw', 'x', 'Raw') RETURNING id"
+        )
     )
     row = (
         await session.execute(
@@ -120,8 +133,7 @@ async def test_jsonb_server_defaults_apply_to_raw_inserts(session: AsyncSession)
 
 
 async def test_jsonb_round_trips_nested_structures(session: AsyncSession) -> None:
-    profile = UserProfile(
-        full_name="Test User",
+    profile = make_profile(
         technical_skills=[{"name": "Python", "level": "expert", "years": 8}],
         communication_style={"tone": "concise", "answer_length": "short"},
     )
@@ -135,9 +147,17 @@ async def test_jsonb_round_trips_nested_structures(session: AsyncSession) -> Non
 
 
 async def test_negative_years_of_experience_rejected(session: AsyncSession) -> None:
-    await expect_integrity_error(
-        session, lambda: UserProfile(full_name="X", years_of_experience=-1)
-    )
+    await expect_integrity_error(session, lambda: make_profile(years_of_experience=-1))
+
+
+async def test_username_must_be_unique(session: AsyncSession) -> None:
+    session.add(make_profile(username="alice"))
+    await session.flush()
+    await expect_integrity_error(session, lambda: make_profile(username="alice"))
+
+
+async def test_username_must_be_lowercase(session: AsyncSession) -> None:
+    await expect_integrity_error(session, lambda: make_profile(username="Alice"))
 
 
 async def test_project_name_unique_per_profile(session: AsyncSession) -> None:

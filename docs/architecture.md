@@ -59,20 +59,53 @@ Providers sit behind `Protocol` interfaces and are injected, never imported dire
 
 ```
 backend/app/
-  core/          config, logging, security (session, ws tickets), errors
-  db/            declarative base, engine/session factory          ← Milestone 1
-  models/        SQLAlchemy ORM entities                            ← Milestone 1
-  schemas/       Pydantic request/response + WS event models
-  repositories/  data access; every project-scoped query takes owner_id
-  services/      business logic (profile, project, ingestion, meeting, answering)
-  providers/     llm/, embeddings/, stt/  — Protocol + Gemini/other adapters
+  main.py        app factory (create_app) + lifespan                 ← M2
+  core/          config, logging, errors, middleware, security       ← M2
+  db/            declarative base, engine/session factory            ← M1
+  models/        SQLAlchemy ORM entities                              ← M1
+  schemas/       Pydantic request/response (+ WS events later)        ← M2: auth, health, errors
+  repositories/  data access; project-scoped reads take owner_id      ← M2: profile, project
+  services/      business logic                                       ← M2: auth
+  providers/     llm/, embeddings/, stt/  (Protocol + adapters)
   rag/           extraction, chunking, indexing, retrieval
-  realtime/      WebSocket endpoint, frame codec, per-meeting session orchestrator
-  api/           FastAPI routers + dependency wiring
+  realtime/      WebSocket endpoint, frame codec, meeting orchestrator
+  api/           routers + deps.py (DI wiring)                        ← M2
 ```
 
-Dependency injection uses FastAPI `Depends` with factory functions in `api/deps.py`; tests override
-them via `app.dependency_overrides` (e.g. fake LLM / STT providers).
+Dependency injection uses FastAPI `Depends` with factory functions in `api/deps.py`. App-scoped
+singletons (engine, session signer, WS ticket store, password hasher) are built once in
+`create_app`/lifespan and stored on `app.state`. Request-scoped objects (DB session, repositories,
+services) are built per request. Tests override them via `app.dependency_overrides`.
+Services commit explicitly, and the request session rolls back anything left uncommitted.
+
+### HTTP request path
+
+```
+RequestContext (request id, access log)
+  → TrustedHost (Host allowlist: DNS-rebinding defence)
+    → CORS (allowlisted origins, credentials)
+      → OriginCheck (CSRF / cross-site WS defence)
+        → routes → services → repositories
+```
+
+Every non-2xx response uses one envelope:
+`{"error": {"code", "message", "details", "request_id"}}`. Validation errors never echo submitted
+values, and 500s never leak exception text.
+
+### REST API (so far)
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| GET | `/api/v1/health` | — | liveness |
+| GET | `/api/v1/health/ready` | — | readiness (DB `SELECT 1`, 2 s timeout, 503 on failure) |
+| GET | `/api/v1/auth/status` | — | `{registered}`, so the UI can pick register vs. login |
+| POST | `/api/v1/auth/register` | — | create the single local account (409 if one exists) |
+| POST | `/api/v1/auth/login` | — | set the session cookie |
+| POST | `/api/v1/auth/logout` | — | clear the session cookie |
+| GET | `/api/v1/auth/me` | cookie | current profile summary |
+| POST | `/api/v1/auth/ws-ticket` | cookie | single-use WS ticket (30 s) |
+
+OpenAPI: `/api/v1/openapi.json` (interactive `/docs` outside production).
 
 ## 3. Frontend layout (planned)
 
@@ -188,9 +221,18 @@ Model names are configuration, not code.
 ## 7. Security
 
 - Server binds to `127.0.0.1`; Postgres is exposed on loopback only.
-- **Auth:** signed, httpOnly, `SameSite=Strict` session cookie for REST. The WebSocket requires a
-  short-lived single-use ticket from an authenticated REST call, plus an `Origin` allowlist check
-  before `accept()`.
+- **Account:** one local account (username + Argon2id password hash) on `user_profiles`. Registration
+  is closed once it exists, serialized with a Postgres advisory lock. Login failures share one
+  message, and unknown usernames still burn a hash so timing doesn't reveal them.
+- **Sessions:** stateless itsdangerous-signed token in an httpOnly, `SameSite=Strict` cookie
+  (12 h). The signing key comes from `MEETMIND_SECRET_KEY`, or is generated once into
+  `data/.secret_key` (0600).
+- **CSRF:** SameSite=Strict, plus `OriginCheckMiddleware` rejecting state-changing requests whose
+  `Origin` isn't allowlisted.
+- **DNS rebinding:** `TrustedHostMiddleware` (Host allowlist).
+- **WebSocket:** middleware requires an allowlisted `Origin`, and the `WebSocketProfileId` dependency
+  consumes a single-use, 30 s ticket from `POST /auth/ws-ticket`. Failures close with 1008 before
+  `accept()`. Access logs record paths only, so tickets in query strings are never logged.
 - **Project-level authorization:** repositories resolve every project, meeting, document or answer
   through `project.profile_id == current_profile.id`. Resources outside that scope return 404.
 - **Uploads:** size cap, extension *and* magic-byte allowlist (PDF, DOCX, MD, TXT), stored under
@@ -206,8 +248,8 @@ Structured JSON logs with `request_id` and `meeting_id` context. Answer latency 
 
 | # | Milestone | Status |
 |---|---|---|
-| 1 | Architecture & database design | ✅ done — awaiting review |
-| 2 | Backend foundation (app factory, DI, logging, errors, auth, health) | |
+| 1 | Architecture & database design | ✅ done |
+| 2 | Backend foundation (app factory, DI, logging, errors, auth, health) | ✅ done — awaiting review |
 | 3 | Frontend foundation (Next.js, Tailwind, shadcn/ui, Zustand, API client) | |
 | 4 | Profile & project management (REST + screens) | |
 | 5 | RAG (upload, extraction, chunking, embeddings, Chroma, retrieval) | |

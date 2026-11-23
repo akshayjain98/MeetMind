@@ -2,18 +2,64 @@
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="MEETMIND_", env_file=".env", extra="ignore")
 
     environment: Literal["development", "test", "production"] = "development"
+
+    # --- Database ---
     database_url: str = "postgresql+asyncpg://meetmind:meetmind@127.0.0.1:5433/meetmind"
     database_echo: bool = False
+
+    # --- Local storage ---
     data_dir: Path = Path("./data")
+
+    # --- Logging ---
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    log_json: bool = False  # human-readable console in dev; JSON lines when True
+
+    # --- HTTP security ---
+    # Host header allowlist (DNS-rebinding defence). Comma-separated in env.
+    allowed_hosts: Annotated[list[str], NoDecode] = ["localhost", "127.0.0.1"]
+    # Browser origins allowed for CORS, unsafe HTTP methods and WebSocket upgrades.
+    allowed_origins: Annotated[list[str], NoDecode] = [
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+    ]
+
+    # --- Sessions & auth ---
+    # Signing key for session cookies. If unset, a random key is generated once and persisted
+    # to ``<data_dir>/.secret_key`` (mode 0600) so sessions survive restarts.
+    secret_key: SecretStr | None = None
+    session_cookie_name: str = "meetmind_session"
+    session_max_age_seconds: int = Field(default=12 * 3600, gt=0)
+    # Secure cookies require HTTPS; plain-HTTP localhost dev must leave this False.
+    session_cookie_secure: bool = False
+    ws_ticket_ttl_seconds: int = Field(default=30, gt=0, le=300)
+
+    @field_validator("allowed_hosts", "allowed_origins", mode="before")
+    @classmethod
+    def _split_csv(cls, value: object) -> object:
+        if isinstance(value, str):
+            return [item.strip() for item in value.split(",") if item.strip()]
+        return value
+
+    @field_validator("allowed_origins")
+    @classmethod
+    def _no_wildcard_origin(cls, value: list[str]) -> list[str]:
+        if "*" in value:
+            raise ValueError("wildcard origin is not allowed with credentialed requests")
+        return [origin.rstrip("/") for origin in value]
+
+    @property
+    def is_production(self) -> bool:
+        return self.environment == "production"
 
 
 @lru_cache

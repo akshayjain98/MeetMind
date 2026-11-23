@@ -18,7 +18,11 @@ cd backend
 cp .env.example .env
 uv sync
 uv run alembic upgrade head
+uv run uvicorn --factory app.main:create_app --host 127.0.0.1 --port 8000 --reload
 ```
+
+Then open http://127.0.0.1:8000/docs. Create the local account with `POST /api/v1/auth/register`
+(or via the UI from Milestone 3).
 
 ## Checks
 

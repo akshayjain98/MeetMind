@@ -1,0 +1,81 @@
+"""Application factory. Run with:
+
+uv run uvicorn --factory app.main:create_app --host 127.0.0.1 --port 8000
+"""
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from app.api.router import api_router
+from app.core.config import Settings, get_settings
+from app.core.errors import register_error_handlers
+from app.core.logging import configure_logging, get_logger
+from app.core.middleware import OriginCheckMiddleware, RequestContextMiddleware
+from app.core.security import (
+    PasswordHasher,
+    SessionSigner,
+    WebSocketTicketStore,
+    resolve_secret_key,
+)
+from app.db.session import create_engine, create_session_factory
+
+logger = get_logger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    settings: Settings = app.state.settings
+    engine = create_engine(settings.database_url, echo=settings.database_echo)
+    app.state.engine = engine
+    app.state.session_factory = create_session_factory(engine)
+    logger.info("startup", environment=settings.environment)
+    try:
+        yield
+    finally:
+        await engine.dispose()
+        logger.info("shutdown")
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or get_settings()
+    configure_logging(settings)
+
+    app = FastAPI(
+        title="MeetMind API",
+        version="0.1.0",
+        lifespan=lifespan,
+        # No interactive docs in production; the schema stays available for client codegen.
+        docs_url=None if settings.is_production else "/docs",
+        redoc_url=None,
+        openapi_url="/api/v1/openapi.json",
+    )
+
+    app.state.settings = settings
+    app.state.password_hasher = PasswordHasher()
+    app.state.session_signer = SessionSigner(
+        resolve_secret_key(settings), settings.session_max_age_seconds
+    )
+    app.state.ws_tickets = WebSocketTicketStore(settings.ws_ticket_ttl_seconds)
+
+    register_error_handlers(app)
+
+    # Starlette applies the last-added middleware outermost. Resulting order, outer → inner:
+    # RequestContext → TrustedHost → CORS → OriginCheck → routes
+    app.add_middleware(OriginCheckMiddleware, allowed_origins=settings.allowed_origins)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.allowed_origins,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+        allow_headers=["content-type", "x-request-id"],
+        expose_headers=["x-request-id"],
+    )
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
+    app.add_middleware(RequestContextMiddleware)
+
+    app.include_router(api_router)
+    return app

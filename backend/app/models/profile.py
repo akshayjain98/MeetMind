@@ -22,8 +22,12 @@ class UserProfile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "user_profiles"
     __table_args__ = (
         CheckConstraint("years_of_experience >= 0", name="years_of_experience_non_negative"),
+        CheckConstraint("username = lower(username)", name="username_lowercase"),
     )
 
+    # Login credentials for the single local account. username is stored lowercase.
+    username: Mapped[str] = mapped_column(String(64), unique=True)
+    password_hash: Mapped[str] = mapped_column(String(255))
     full_name: Mapped[str] = mapped_column(String(200))
     headline: Mapped[str | None] = mapped_column(String(300))
     summary: Mapped[str | None] = mapped_column(Text)
