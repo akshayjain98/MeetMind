@@ -47,8 +47,10 @@ test("capture mic + tab audio, stream to the server, survive navigation, end", a
 
   await test.step("speech is transcribed live with speaker labels", async () => {
     const log = page.getByRole("log", { name: "Live transcript" });
-    // The fake mic plays 1.5 s bursts; the fake STT describes each utterance.
-    await expect(log.getByText(/\[speech \d\.\ds\]/).first()).toBeVisible({ timeout: 15_000 });
+    // The fake mic plays 1.5 s bursts; the scripted fake STT "hears" an interview question.
+    await expect(log.getByText("How did you design the payments ledger?").first()).toBeVisible({
+      timeout: 15_000,
+    });
     await expect(log.getByText("You").first()).toBeVisible();
   });
 
@@ -77,7 +79,8 @@ test("capture mic + tab audio, stream to the server, survive navigation, end", a
       text: string;
     }[];
     expect(transcript.length).toBeGreaterThan(0);
-    expect(transcript.some((s) => s.speaker_role === "user" && /^\[speech/.test(s.text))).toBe(true);
+    expect(transcript.some((s) => s.speaker_role === "user")).toBe(true);
+    expect(transcript.some((s) => s.speaker_role === "interviewer")).toBe(true);
   });
 });
 

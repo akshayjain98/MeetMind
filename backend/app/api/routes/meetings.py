@@ -4,8 +4,9 @@ from typing import Any
 from fastapi import APIRouter, WebSocket, status
 
 from app.api.deps import CurrentProfile, MeetingServiceDep, OwnedProject, WebSocketProfileId
-from app.models import Meeting, TranscriptSegment
+from app.models import AIAnswer, Meeting, TranscriptSegment
 from app.realtime.session import MeetingSession
+from app.schemas.answer import AnswerRead, MeetingSummary
 from app.schemas.common import ERROR_RESPONSES, ErrorResponse
 from app.schemas.meeting import MeetingCreate, MeetingRead, TranscriptSegmentRead
 
@@ -35,6 +36,14 @@ async def list_meetings(project: OwnedProject, service: MeetingServiceDep) -> li
     return await service.list_for_project(project)
 
 
+@router.get("/meetings", response_model=list[MeetingSummary])
+async def list_all_meetings(
+    profile: CurrentProfile, service: MeetingServiceDep
+) -> list[dict[str, Any]]:
+    """Every meeting across your projects, newest first, with answer/segment counts."""
+    return await service.summaries(profile.id)
+
+
 @router.get("/meetings/{meeting_id}", response_model=MeetingRead, responses=_NOT_FOUND)
 async def get_meeting(
     meeting_id: uuid.UUID, profile: CurrentProfile, service: MeetingServiceDep
@@ -60,6 +69,14 @@ async def get_transcript(
 ) -> list[TranscriptSegment]:
     """Final transcript segments, in time order (both sources interleaved)."""
     return await service.transcript(await service.get_owned(meeting_id, profile.id))
+
+
+@router.get("/meetings/{meeting_id}/answers", response_model=list[AnswerRead], responses=_NOT_FOUND)
+async def get_answers(
+    meeting_id: uuid.UUID, profile: CurrentProfile, service: MeetingServiceDep
+) -> list[AIAnswer]:
+    """Questions detected in the meeting and the answers suggested for them, oldest first."""
+    return await service.answers(await service.get_owned(meeting_id, profile.id))
 
 
 @router.websocket("/ws/meetings/{meeting_id}")

@@ -2,6 +2,8 @@ import { type ApiClient, type Schemas, getApiClient, unwrap } from "@/lib/api/cl
 
 export type MeetingRead = Schemas["MeetingRead"];
 export type TranscriptSegment = Schemas["TranscriptSegmentRead"];
+export type AnswerRead = Schemas["AnswerRead"];
+export type MeetingSummary = Schemas["MeetingSummary"];
 
 export interface MeetingsApi {
   create(projectId: string, title: string | null): Promise<MeetingRead>;
@@ -9,6 +11,9 @@ export interface MeetingsApi {
   /** Single-use ticket for the meeting WebSocket (valid ~30 s). */
   wsTicket(): Promise<string>;
   transcript(meetingId: string): Promise<TranscriptSegment[]>;
+  answers(meetingId: string): Promise<AnswerRead[]>;
+  get(meetingId: string): Promise<MeetingRead>;
+  listAll(): Promise<MeetingSummary[]>;
 }
 
 export function createMeetingsApi(client: ApiClient = getApiClient()): MeetingsApi {
@@ -22,6 +27,11 @@ export function createMeetingsApi(client: ApiClient = getApiClient()): MeetingsA
       ),
     end: (meetingId) =>
       unwrap(client.POST("/api/v1/meetings/{meeting_id}/end", { params: { path: { meeting_id: meetingId } } })),
+    answers: (meetingId) =>
+      unwrap(client.GET("/api/v1/meetings/{meeting_id}/answers", { params: { path: { meeting_id: meetingId } } })),
+    get: (meetingId) =>
+      unwrap(client.GET("/api/v1/meetings/{meeting_id}", { params: { path: { meeting_id: meetingId } } })),
+    listAll: () => unwrap(client.GET("/api/v1/meetings")),
     transcript: (meetingId) =>
       unwrap(
         client.GET("/api/v1/meetings/{meeting_id}/transcript", { params: { path: { meeting_id: meetingId } } }),

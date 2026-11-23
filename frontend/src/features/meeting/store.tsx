@@ -20,6 +20,7 @@ export interface LiveMeetingState {
   start(options: StartOptions): Promise<void>;
   stop(): Promise<void>;
   restartSource(source: AudioSourceName): Promise<void>;
+  cancelAnswer(answerId: string): void;
   dispose(): Promise<void>;
   isActive(): boolean;
 }
@@ -34,6 +35,7 @@ export function createLiveMeetingStore(deps: ControllerDeps) {
       start: (options) => controller.start(options),
       stop: () => controller.stop(),
       restartSource: (source) => controller.restartSource(source),
+      cancelAnswer: (answerId) => controller.cancelAnswer(answerId),
       dispose: () => controller.dispose(),
       isActive: () => controller.isActive,
     };

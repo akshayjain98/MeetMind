@@ -120,7 +120,9 @@ values, and 500s never leak exception text.
 | GET | `/api/v1/projects/{id}/meetings` | cookie + owner | list meetings, newest first |
 | GET | `/api/v1/meetings/{id}` | cookie + owner | one meeting |
 | POST | `/api/v1/meetings/{id}/end` | cookie + owner | end (idempotent; closes any live socket) |
+| GET | `/api/v1/meetings` | cookie | all your meetings with project name, answer/segment counts |
 | GET | `/api/v1/meetings/{id}/transcript` | cookie + owner | final segments, time-ordered |
+| GET | `/api/v1/meetings/{id}/answers` | cookie + owner | detected questions and suggested answers |
 | WS | `/api/v1/ws/meetings/{id}?ticket=` | ticket + Origin | live audio + transcript events (protocol below) |
 
 PUT means full replacement: the forms always send the whole object, which avoids PATCH merge
@@ -333,6 +335,11 @@ sequenceDiagram
     - `transcript_final {utterance_id, segment}` delivers a persisted segment.
     - `transcript_discard {utterance_id}` drops a partial (noise, nothing intelligible, or STT
       failure).
+  - Copilot (M8):
+    - `answer_started {answer}` and `answer_delta {answer_id, text}` while the answer streams.
+    - `answer_completed`, `answer_cancelled` or `answer_failed {answer}` when it ends.
+    - `question_duplicate {answer_id, question}` points back to an earlier answer.
+- **Client control (M8):** `answer_cancel {answer_id}`.
 - **Limits:**
   - Per-source token bucket: 2× real time sustained, 4 s burst, then close 4429.
   - 30 s idle timeout (close 4408), and 4 KB control messages.
@@ -413,31 +420,46 @@ frames ─► UtteranceSegmenter (per source, energy VAD) ─► SpeechStarted /
     timeout.
   - `fake`: deterministic `[speech 1.7s]`, for tests and e2e.
 
-### Question detection
+### Question detection and answers (M8: `backend/app/copilot/`)
 
-1. Only `tab` (interviewer) finals are considered; `microphone` speech is the user's.
-2. End-of-turn gating: act on the final segment after a short silence, merging consecutive fragments.
-3. Cheap heuristic prefilter (question words, `?`, "walk me through / tell me about / explain"),
-   so ordinary statements don't trigger an LLM call.
-4. LLM classifier (fast Gemini model, JSON output) returns `is_question`, a **standalone rewrite**
-   using the last few turns (this is how follow-ups like "why that one?" resolve), and `is_follow_up`.
+```
+transcript_final (interviewer) ─► turn buffer ─┬─ reads like a question? ─► process now
+                                               └─ else wait 1.5 s (cancelled while they keep talking)
+process turn ─► backchannel? ─► drop
+            ─► LLM detection (JSON: is_question, category, standalone rewrite, is_follow_up)
+            ─► logistics/small talk? ─► drop
+            ─► duplicate of a recent answer? ─► question_duplicate (flash the earlier answer)
+            ─► cancel any answer in progress ─► AIAnswer(streaming) ─► answer_started
+            ─► retrieve top-k evidence (pgvector, this project) ─► prompt
+            ─► stream ─► MetaSplitter ─► answer_delta… ─► answer_completed (+ missing info, sources)
+```
 
-### Answer generation
+- **Copilot** (one per meeting connection) is an `AudioConsumer` and the transcription consumer's
+  `TranscriptListener`: it gets speech start/stop and final segments, and handles `answer_cancel`.
+  - It reloads recent conversation and answers on reconnect, for context and de-duplication.
+  - Candidate (mic) lines are context only; they never trigger answers.
+- **Context:** a compact profile (≤ 4k characters) and project (≤ 8k, fields ≤ 1.5k each), the
+  last 12 conversation lines, the communication style (tone, length target, language, notes), and
+  retrieved evidence.
+- **Answers** stream first-person spoken text, then `===META===` and JSON. Evidence actually used
+  is stored with excerpts. Follow-ups link to the previous answer (`parent_answer_id`).
+- **Failure handling:** detection falls back to heuristics, retrieval failures answer without
+  evidence, and LLM failures mark the answer `failed` with a reason. None of these stop the
+  meeting.
 
-- Context: compact profile + project summary (always) + top-k retrieved chunks filtered by `project_id`.
-- Grounding rules in the system prompt: use only supplied facts, never invent metrics or
-  achievements, and emit a `missing_information` list instead of guessing.
-- Short, conversational output in the user's preferred style; streamed token-by-token.
-- One active generation per meeting: a new question cancels the previous task (`asyncio` task
-  cancellation propagated to the provider stream); explicit `answer.cancel` is supported.
-- Duplicate suppression: normalized-question hash, plus embedding similarity against answers
-  from the last few minutes.
+### Live UI and review
+
+- **Live meeting:** "Suggested answers" takes the main column. The newest answer is large type,
+  with a streaming caret, a Stop button, "not in your notes" callouts and collapsible sources;
+  earlier answers stack below. The transcript and sources sit in the side column.
+- **Answers:** `/answers` lists meetings (project, date, counts). `/answers/[meetingId]` shows the
+  questions and answers next to the full transcript.
 
 ## 6. Providers
 
 | Concern | Interface | Default |
 |---|---|---|
-| LLM (detection + answers) | `LLMProvider.stream(...)`, `complete_json(...)` | Gemini API |
+| LLM (detection + answers) | `LLMProvider.generate_json(system, prompt, schema)`, `stream_text(system, prompt)` | Gemini `gemini-3.5-flash` (✅ M8); `fake` for tests/e2e |
 | Embeddings | `EmbeddingProvider.embed_documents(texts)` / `embed_query(text)` | Gemini `gemini-embedding-001` @768 (✅ M5); `hash` for tests |
 | Speech-to-text | `Transcriber.transcribe(pcm, hints) -> Transcript` (per utterance; our VAD segments) | Gemini `gemini-3.5-flash` via `generate_content` (✅ M7); `fake` for tests |
 

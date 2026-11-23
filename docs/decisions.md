@@ -3,6 +3,7 @@
 Short ADR-style records. Newest at the bottom.
 
 ### D1. PostgreSQL is the source of truth; ChromaDB is a derived index
+*Superseded in part by D48: vectors now live in Postgres itself (pgvector). Postgres remains the source of truth.*
 *Superseded by D37 (pgvector): embeddings now live in Postgres too.*
 Every chunk is a `project_knowledge` row, and its UUID is the Chroma vector id. The vector index can
 be dropped and rebuilt from Postgres, so backups, deletes and authorization have a single authority.
@@ -148,6 +149,7 @@ status, unembedded rows) plus a recovery job at startup, not from the queue itse
 itself a queued job, so a database that's down at boot doesn't crash startup.
 
 ### D32. One Chroma collection per embedding model
+*Superseded by D48: one `vector` column, filtered by `embedding_model`.*
 *Superseded by D37: the model is now a row-level filter (`embedding_model`), not a collection.*
 Vectors from different models or dimensions can't share an index. The collection name is a hash
 of `model_id` (e.g. `gemini:gemini-embedding-001@768`), and every row records its
@@ -241,27 +243,8 @@ one slow request from delaying the other speaker's transcript.
 An STT outage shouldn't stop capture or end the meeting. Audio keeps streaming, failed utterances
 are discarded, and the user sees a throttled warning.
 
-### Known gaps (deliberately deferred)
-- No login rate limiting / lockout. Low risk on loopback; revisit if exposure changes.
-- No OCR: scanned PDFs fail with "No text could be extracted".
-- Audio produced while reconnecting is dropped (counted), not buffered and replayed.
-- Tab audio capture needs Chromium (Chrome/Edge). Firefox and Safari can't share tab audio, so
-  only the mic works there.
-- Meetings left `live` by a crashed browser stay live until ended manually.
-- Real Gemini transcription hasn't been exercised live yet (no API key during development).
-  The request shape is unit-tested against a fake client, and the default model is configurable
-  (`MEETMIND_STT_MODEL`).
-- Utterances that fail transcription are dropped, not retried later.
-- Without headphones, the mic picks up the interviewer too, which produces duplicate "You" lines.
-- If a project is deleted while one of its documents is mid-indexing, a few vectors may be
-  written after the cleanup. They're unreachable, because retrieval re-checks Postgres, but they
-  take space until the next model change prunes the collection.
-- Real Gemini embeddings are covered by fake-client unit tests only. They need an API key for a
-  live check.
-- No Content-Security-Policy yet. Next's inline bootstrap scripts need a nonce setup, so it's worth
-  doing once the page set stabilizes.
-
-### D37. pgvector instead of ChromaDB
+### D48. pgvector instead of ChromaDB
+*(Renumbered from D37, which collided with the M6 entries. Supersedes the derived-index part of D1, and D32.)*
 Embeddings moved into Postgres: a dimensionless `vector` column on `project_knowledge`, next to the
 chunk it belongs to. One store instead of two means a chunk and its vector commit or roll back
 together, cascades delete both, backups cover both, and the `project_id` filter is plain SQL.
@@ -282,3 +265,69 @@ dependency (chromadb and its transitive deps).
 - **Data migration.** Revision 0003 adds the column and marks rows unembedded, and
   `scripts/migrate_chroma_to_pgvector.py` (run with `uv run --with chromadb`) copies the old
   vectors back by row id. Anything it can't fill is re-embedded by startup recovery.
+
+### D49. Question detection: local backchannel filter, then a structured LLM call
+"Okay", "great" and similar never cost a model call. Everything else goes to the LLM with JSON
+output: `is_question`, `category`, a self-contained rewrite and `is_follow_up`. The rewrite is how
+follow-ups like "why that one?" become answerable, and the category keeps logistics ("can you
+hear me?") and small talk from triggering answers. If the LLM fails, obvious questions (a "?",
+wh-words, "tell me about…") are still answered verbatim.
+
+### D50. Turns: answer immediately if it reads like a question, otherwise wait 1.5 s
+The interviewer's consecutive final segments form one turn. A turn that already looks like a
+question is processed at once (latency matters most). Otherwise the copilot waits
+`MEETMIND_COPILOT_TURN_GAP_MS`, and the timer is cancelled while the interviewer is still
+speaking, so a statement followed by a question becomes one turn.
+
+### D51. Streamed answer with a metadata trailer, not JSON mode
+Structured output can't stream readable text. The model streams the answer, then a
+`===META===` line and one JSON object (`missing_information`, evidence labels used). A
+splitter holds back a delimiter-sized tail, so the marker never flashes on screen, and malformed
+metadata degrades to "none" without losing the answer.
+
+### D52. Grounding is enforced by inputs and rules, and made visible
+The prompt holds only the profile, the project and retrieved evidence `[E1]..[En]`, plus explicit
+rules: never invent numbers, names, technologies or achievements; phrase gaps honestly; list
+missing facts. The UI shows "Not in your profile or project notes: …" and the sources actually
+used, so the user can see what an answer rests on. Transcript and document text is tag-escaped,
+so it can't close a section and pose as instructions. Claims aren't verified after generation;
+that would be the next step if needed.
+
+### D53. One active answer; new question cancels, user can cancel; everything persisted
+Cancelling the asyncio task propagates into the provider stream. Cancelled answers keep their
+partial text with status `cancelled`, and failures keep `error_message`. Latency (first token,
+total) is recorded per answer for tuning.
+
+### D54. Duplicate suppression: normalized hash plus word-overlap similarity, 10-minute window
+Interviewers repeat or rephrase. An exact match after normalization (lowercase, no punctuation,
+leading fillers dropped), or ≥ 0.8 Jaccard overlap of content words, points back to the earlier
+answer, which flashes, instead of generating a new one. That's cheap and deterministic, with no
+embedding call in the hot path. Recent answers are reloaded on reconnect.
+
+### D55. Fake LLM and scripted fake STT for tests and e2e
+`MEETMIND_LLM_PROVIDER=fake` detects questions with the same heuristics and answers by quoting
+the top retrieved evidence. `MEETMIND_STT_FAKE_SCRIPT` makes the fake STT "hear" fixed lines.
+Together they run the whole loop, from browser audio to a streamed grounded answer, in CI with no
+key, while Gemini is covered by fake-client unit tests (retries, thinking fallback, retrying a
+stream only before its first chunk).
+
+### Known gaps (deliberately deferred)
+- No login rate limiting / lockout. Low risk on loopback; revisit if exposure changes.
+- No OCR: scanned PDFs fail with "No text could be extracted".
+- Audio produced while reconnecting is dropped (counted), not buffered and replayed.
+- Tab audio capture needs Chromium (Chrome/Edge). Firefox and Safari can't share tab audio, so
+  only the mic works there.
+- Meetings left `live` by a crashed browser stay live until ended manually.
+- Real Gemini transcription hasn't been exercised live yet (no API key during development).
+  The request shape is unit-tested against a fake client, and the default model is configurable
+  (`MEETMIND_STT_MODEL`).
+- Utterances that fail transcription are dropped, not retried later.
+- Without headphones, the mic picks up the interviewer too, which produces duplicate "You" lines.
+- Real Gemini question detection and answer generation haven't run against the live API yet (no
+  key during development). Default `MEETMIND_LLM_MODEL=gemini-3.5-flash`.
+- Answers aren't fact-checked after generation (D52). Grounding relies on inputs and rules.
+- No manual "ask" box: answers only come from detected interviewer speech.
+- Real Gemini embeddings are covered by fake-client unit tests only. They need an API key for a
+  live check.
+- No Content-Security-Policy yet. Next's inline bootstrap scripts need a nonce setup, so it's worth
+  doing once the page set stabilizes.

@@ -1,10 +1,11 @@
 """Live transcription of a meeting's audio: an AudioConsumer for the meeting WebSocket."""
 
 import asyncio
+import functools
 import time
 import uuid
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Awaitable, Callable
+from typing import Any, Protocol
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -25,6 +26,20 @@ from app.stt.segmenter import (
 )
 
 logger = get_logger(__name__)
+
+
+def _call_on_final(
+    listener: "TranscriptListener", *, segment: TranscriptSegment
+) -> Awaitable[None]:
+    return listener.on_final(segment)
+
+
+class TranscriptListener(Protocol):
+    """Gets told about speech activity and finished segments (the answer copilot)."""
+
+    async def on_speech(self, source: AudioSource, speaking: bool) -> None: ...
+    async def on_final(self, segment: TranscriptSegment) -> None: ...
+
 
 # Sources are kept separate end to end, which is what tells us who is speaking.
 SPEAKER = {AudioSource.TAB: SpeakerRole.INTERVIEWER, AudioSource.MICROPHONE: SpeakerRole.USER}
@@ -57,8 +72,10 @@ class TranscriptionConsumer:
         *,
         segmenter_config: SegmenterConfig | None = None,
         partials: bool = True,
+        listener: TranscriptListener | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
+        self._listener = listener
         self._meeting_id = meeting_id
         self._emit = emit
         self._transcriber = transcriber
@@ -130,6 +147,7 @@ class TranscriptionConsumer:
                     "utterance_id": event.utterance_id,
                 }
             )
+            await self._notify(lambda listener: listener.on_speech(source, True))
         elif isinstance(event, InterimReady):
             if self._partials_enabled and source not in self._partial_tasks:
                 self._partial_tasks[source] = asyncio.create_task(self._partial(source, event))
@@ -143,6 +161,7 @@ class TranscriptionConsumer:
                     "utterance_id": event.utterance_id,
                 }
             )
+            await self._notify(lambda listener: listener.on_speech(source, False))
             self._finalizing.add(event.utterance_id)
             if event.discarded:
                 await self._emit({"type": "transcript_discard", "utterance_id": event.utterance_id})
@@ -196,6 +215,7 @@ class TranscriptionConsumer:
                     "segment": segment_payload(segment),
                 }
             )
+            await self._notify(functools.partial(_call_on_final, segment=segment))
 
     # ------------------------------------------------------------------ persistence
 
@@ -261,6 +281,14 @@ class TranscriptionConsumer:
                 vocabulary.append(term)
         language = (profile.communication_style or {}).get("language") or None
         return TranscriptionHints(language=language, vocabulary=vocabulary[:MAX_VOCABULARY])
+
+    async def _notify(self, call: Callable[[TranscriptListener], Awaitable[None]]) -> None:
+        if self._listener is None:
+            return
+        try:
+            await call(self._listener)
+        except Exception:
+            self._log.exception("transcript_listener_failed")
 
     async def _report_error(self, message: str) -> None:
         now = self._clock()

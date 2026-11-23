@@ -131,3 +131,16 @@
     @apply font-sans;
   }
 }
+/* A repeated interview question flashes its earlier answer once. */
+@keyframes answer-flash {
+  0%,
+  60% {
+    box-shadow: 0 0 0 3px var(--color-amber-400);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+@utility animate-answer-flash {
+  animation: answer-flash 3s ease-out 1;
+}

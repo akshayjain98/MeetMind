@@ -10,6 +10,7 @@ import { type AudioSourceName, encodeAudioFrame } from "./audio/frame";
 import type { AudioPipeline, PipelineFactory } from "./audio/pipeline";
 import type { MeetingRead, MeetingsApi, TranscriptSegment } from "./api";
 import { type TranscriptState, EMPTY_TRANSCRIPT, applyTranscriptEvent, mergeFinals } from "./transcript";
+import { type AnswerEvent, type AnswersState, EMPTY_ANSWERS, applyAnswerEvent, mergeAnswers } from "./answers";
 
 // ------------------------------------------------------------------ protocol types
 
@@ -39,7 +40,8 @@ type ServerEvent =
       text: string;
     }
   | { type: "transcript_final"; utterance_id: string; segment: TranscriptSegment }
-  | { type: "transcript_discard"; utterance_id: string };
+  | { type: "transcript_discard"; utterance_id: string }
+  | AnswerEvent;
 
 /** The subset of WebSocket the controller uses (so tests can fake it). */
 export interface SocketLike {
@@ -87,6 +89,7 @@ export interface LiveMeetingSnapshot {
   startedAt: number | null; // epoch ms, for the elapsed timer
   droppedFrames: number;
   transcript: TranscriptState;
+  answers: AnswersState;
   /** Non-fatal problem (e.g. transcription failing) to show without stopping the meeting. */
   warning: string | null;
 }
@@ -131,6 +134,7 @@ export const INITIAL_SNAPSHOT: LiveMeetingSnapshot = {
   startedAt: null,
   droppedFrames: 0,
   transcript: EMPTY_TRANSCRIPT,
+  answers: EMPTY_ANSWERS,
   warning: null,
 };
 
@@ -269,6 +273,11 @@ export class LiveMeetingController {
     }
   }
 
+  /** Stop generating a suggested answer. */
+  cancelAnswer(answerId: string): void {
+    this.sendJson({ type: "answer_cancel", answer_id: answerId });
+  }
+
   /** Release everything without ending the meeting (page unload, logout). */
   async dispose(): Promise<void> {
     this.clearReconnect();
@@ -341,6 +350,14 @@ export class LiveMeetingController {
         if (message.code === "transcription_failed") this.update({ warning: message.message });
         else this.update({ error: message.message });
         break;
+      case "answer_started":
+      case "answer_delta":
+      case "answer_completed":
+      case "answer_cancelled":
+      case "answer_failed":
+      case "question_duplicate":
+        this.update({ answers: applyAnswerEvent(this.snapshot.answers, message) });
+        break;
       case "speech":
       case "transcript_partial":
       case "transcript_final":
@@ -406,13 +423,19 @@ export class LiveMeetingController {
     }, delay);
   }
 
-  /** After a reconnect: pick up final segments that were produced while we were disconnected. */
+  /** After a reconnect: pick up segments and answers produced while we were disconnected. */
   private async refetchTranscript(): Promise<void> {
     const meeting = this.snapshot.meeting;
     if (!meeting) return;
     try {
-      const segments = await this.deps.api.transcript(meeting.id);
-      this.update({ transcript: mergeFinals(this.snapshot.transcript, segments) });
+      const [segments, answers] = await Promise.all([
+        this.deps.api.transcript(meeting.id),
+        this.deps.api.answers(meeting.id),
+      ]);
+      this.update({
+        transcript: mergeFinals(this.snapshot.transcript, segments),
+        answers: mergeAnswers(this.snapshot.answers, answers),
+      });
     } catch {
       // Not critical: new segments keep arriving live.
     }

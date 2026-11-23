@@ -1,0 +1,246 @@
+"""Copilot orchestration against the real database (fake LLM, stub retrieval)."""
+
+import asyncio
+import uuid
+from collections.abc import Callable
+from typing import Any
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+
+from app.copilot.answerer import AnswerGenerator
+from app.copilot.copilot import Copilot
+from app.copilot.detector import QuestionDetector
+from app.models import (
+    AIAnswer,
+    AnswerStatus,
+    AudioSource,
+    Meeting,
+    Project,
+    SpeakerRole,
+    TranscriptSegment,
+    UserProfile,
+)
+from app.providers.llm.fake import FakeLLM
+from app.rag.retriever import RetrievedChunk
+from app.realtime.protocol import AnswerCancelMessage
+
+pytestmark = pytest.mark.integration
+
+
+class Emitted:
+    def __init__(self) -> None:
+        self.events: list[dict[str, Any]] = []
+
+    async def __call__(self, event: dict[str, Any]) -> None:
+        self.events.append(event)
+
+    def of(self, kind: str) -> list[dict[str, Any]]:
+        return [e for e in self.events if e["type"] == kind]
+
+
+async def wait_for(condition: Callable[[], bool], wait_s: float = 3.0) -> None:
+    """Poll a condition on emitted events (the copilot's work happens in background tasks)."""
+    async with asyncio.timeout(wait_s):
+        while not condition():  # noqa: ASYNC110 - polling plain state, no event to wait on
+            await asyncio.sleep(0.01)
+
+
+class Rig:
+    def __init__(
+        self, factory: async_sessionmaker[AsyncSession], meeting_id: uuid.UUID, llm: FakeLLM
+    ) -> None:
+        self.factory = factory
+        self.meeting_id = meeting_id
+        self.llm = llm
+        self.emitted = Emitted()
+        self.sequence = 0
+
+        async def retrieve(project_id: uuid.UUID, query: str) -> list[RetrievedChunk]:
+            return []
+
+        self.copilot = Copilot(
+            meeting_id,
+            self.emitted,
+            factory,
+            QuestionDetector(llm),
+            AnswerGenerator(llm, retrieve),
+            llm_model_id=llm.model_id,
+            turn_gap_ms=80,
+        )
+
+    async def say(
+        self, text: str, role: SpeakerRole = SpeakerRole.INTERVIEWER
+    ) -> TranscriptSegment:
+        async with self.factory() as db:
+            segment = TranscriptSegment(
+                meeting_id=self.meeting_id,
+                source=AudioSource.TAB
+                if role == SpeakerRole.INTERVIEWER
+                else AudioSource.MICROPHONE,
+                speaker_role=role,
+                sequence=self.sequence,
+                start_ms=self.sequence * 1000,
+                end_ms=self.sequence * 1000 + 900,
+                text=text,
+            )
+            self.sequence += 1
+            db.add(segment)
+            await db.commit()
+        await self.copilot.on_final(segment)
+        return segment
+
+    async def answers(self) -> list[AIAnswer]:
+        async with self.factory() as db:
+            return list((await db.scalars(select(AIAnswer).order_by(AIAnswer.created_at))).all())
+
+
+@pytest.fixture
+async def rig(engine: AsyncEngine, clean_db: None) -> Rig:
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with factory() as db:
+        meeting = Meeting(
+            project=Project(
+                profile=UserProfile(username="alice", password_hash="x", full_name="Alice"),
+                name="Ledger",
+                overview="Card payments for merchants. Built in 2022.",
+            )
+        )
+        db.add(meeting)
+        await db.commit()
+    rig = Rig(factory, meeting.id, FakeLLM())
+    await rig.copilot.on_start(meeting.id, [AudioSource.TAB, AudioSource.MICROPHONE])
+    return rig
+
+
+async def test_question_gets_a_streamed_persisted_answer(rig: Rig) -> None:
+    trigger = await rig.say("How did you build the ledger?")
+    await wait_for(lambda: bool(rig.emitted.of("answer_completed")))
+
+    started = rig.emitted.of("answer_started")[0]["answer"]
+    assert started["question_text"] == "How did you build the ledger?"
+    assert started["status"] == "streaming"
+    deltas = "".join(e["text"] for e in rig.emitted.of("answer_delta"))
+    completed = rig.emitted.of("answer_completed")[0]["answer"]
+    assert deltas.strip() == completed["answer_text"] == "Sure. Card payments for merchants."
+    assert completed["status"] == "completed"
+
+    [answer] = await rig.answers()
+    assert answer.status is AnswerStatus.COMPLETED
+    assert answer.trigger_segment_id == trigger.id
+    assert answer.llm_model == "fake:v1"
+    assert answer.first_token_ms is not None and answer.total_ms is not None
+    assert answer.completed_at is not None
+
+
+async def test_statements_and_backchannels_are_ignored(rig: Rig) -> None:
+    await rig.say("Okay, great.")
+    await rig.say("We use Kafka a lot here too.")
+    await asyncio.sleep(0.3)
+    assert rig.emitted.of("answer_started") == []
+    assert await rig.answers() == []
+
+
+async def test_turn_fragments_are_joined(rig: Rig) -> None:
+    await rig.say("We moved everything to event sourcing last year.")
+    await rig.say("How did you handle ordering in your project?")
+    await wait_for(lambda: bool(rig.emitted.of("answer_completed")))
+    [answer] = await rig.answers()
+    assert answer.question_text == (
+        "We moved everything to event sourcing last year. "
+        "How did you handle ordering in your project?"
+    )
+
+
+async def test_interviewer_still_speaking_delays_the_turn(rig: Rig) -> None:
+    await rig.say("That is a really interesting background.")  # not a question: waits for the gap
+    await rig.copilot.on_speech(AudioSource.TAB, True)  # ...but they keep talking
+    await asyncio.sleep(0.2)
+    assert rig.llm.json_calls == []
+    await rig.copilot.on_speech(AudioSource.TAB, False)
+    await wait_for(lambda: len(rig.llm.json_calls) == 1)
+
+
+async def test_logistics_are_not_answered(rig: Rig) -> None:
+    await rig.say("Can you hear me okay?")
+    await wait_for(lambda: len(rig.llm.json_calls) == 1)
+    await asyncio.sleep(0.1)
+    assert rig.emitted.of("answer_started") == []
+
+
+async def test_candidate_speech_is_context_not_a_trigger(rig: Rig) -> None:
+    await rig.say("What is your favourite database?", role=SpeakerRole.USER)
+    await asyncio.sleep(0.2)
+    assert rig.llm.json_calls == []
+    await rig.say("How did you build the ledger?")
+    await wait_for(lambda: bool(rig.emitted.of("answer_completed")))
+    assert "You: What is your favourite database?" in rig.llm.json_calls[0]
+
+
+async def test_duplicates_are_suppressed(rig: Rig) -> None:
+    await rig.say("How did you build the ledger?")
+    await wait_for(lambda: bool(rig.emitted.of("answer_completed")))
+    first = rig.emitted.of("answer_started")[0]["answer"]["id"]
+    await rig.say("So how did you build the ledger")
+    await wait_for(lambda: bool(rig.emitted.of("question_duplicate")))
+    assert rig.emitted.of("question_duplicate")[0]["answer_id"] == first
+    assert len(await rig.answers()) == 1
+
+
+async def test_follow_up_links_to_previous_answer(rig: Rig) -> None:
+    await rig.say("How did you build the ledger?")
+    await wait_for(lambda: len(rig.emitted.of("answer_completed")) == 1)
+    await rig.say("Why did you choose that approach?")
+    await wait_for(lambda: len(rig.emitted.of("answer_completed")) == 2)
+    first, second = await rig.answers()
+    assert second.parent_answer_id == first.id
+
+
+async def test_new_question_cancels_the_answer_in_progress(rig: Rig) -> None:
+    rig.llm._delay = 0.05  # slow stream
+    await rig.say("How did you build the ledger?")
+    await wait_for(lambda: bool(rig.emitted.of("answer_delta")))
+    await rig.say("What was the hardest bug you fixed?")
+    await wait_for(lambda: bool(rig.emitted.of("answer_completed")), wait_s=10)
+
+    cancelled = rig.emitted.of("answer_cancelled")
+    assert len(cancelled) == 1
+    first, second = await rig.answers()
+    assert first.status is AnswerStatus.CANCELLED
+    assert first.answer_text  # partial text kept
+    assert second.status is AnswerStatus.COMPLETED
+
+
+async def test_user_can_cancel(rig: Rig) -> None:
+    rig.llm._delay = 0.05
+    await rig.say("How did you build the ledger?")
+    await wait_for(lambda: bool(rig.emitted.of("answer_delta")))
+    answer_id = uuid.UUID(rig.emitted.of("answer_started")[0]["answer"]["id"])
+    await rig.copilot.on_control(AnswerCancelMessage(type="answer_cancel", answer_id=answer_id))
+    await wait_for(lambda: bool(rig.emitted.of("answer_cancelled")))
+    [answer] = await rig.answers()
+    assert answer.status is AnswerStatus.CANCELLED
+
+
+async def test_stop_cancels_and_records_the_active_answer(rig: Rig) -> None:
+    rig.llm._delay = 0.05
+    await rig.say("How did you build the ledger?")
+    await wait_for(lambda: bool(rig.emitted.of("answer_delta")))
+    await rig.copilot.on_stop(ended=True)
+    [answer] = await rig.answers()
+    assert answer.status is AnswerStatus.CANCELLED
+
+
+async def test_reconnect_remembers_recent_answers(rig: Rig) -> None:
+    await rig.say("How did you build the ledger?")
+    await wait_for(lambda: bool(rig.emitted.of("answer_completed")))
+    await rig.copilot.on_stop(ended=False)
+
+    second = Rig(rig.factory, rig.meeting_id, FakeLLM())
+    second.sequence = rig.sequence
+    await second.copilot.on_start(rig.meeting_id, [AudioSource.TAB])
+    await second.say("How did you build the ledger?")
+    await wait_for(lambda: bool(second.emitted.of("question_duplicate")))
+    # History was reloaded too.
+    assert "Interviewer: How did you build the ledger?" in second.llm.json_calls[0]

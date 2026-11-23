@@ -8,7 +8,8 @@ Client → server
         offset 4  u32  sequence number, per source, starting at 0
         offset 8  u32  capture timestamp, ms since the client started capturing
         offset 12 ...  PCM16LE mono samples at 16 kHz
-  * JSON text messages: ``start``, ``source_state``, ``stop``, ``ping`` (see ClientMessage).
+  * JSON text messages: ``start``, ``source_state``, ``stop``, ``ping``, ``answer_cancel``
+    (see ClientMessage).
 
 Server → client: JSON events ``ready``, ``audio_stats``, ``pong``, ``error``, ``meeting_ended``.
 
@@ -19,6 +20,7 @@ Close codes (4xxx are application-specific):
 """
 
 import struct
+import uuid
 from dataclasses import dataclass
 from enum import IntEnum
 from typing import Annotated, Literal
@@ -137,15 +139,26 @@ class PingMessage(_Message):
     type: Literal["ping"]
 
 
+class AnswerCancelMessage(_Message):
+    """Stop generating a suggested answer (the user dismissed it)."""
+
+    type: Literal["answer_cancel"]
+    answer_id: uuid.UUID
+
+
 ClientMessage = Annotated[
-    StartMessage | SourceStateMessage | StopMessage | PingMessage, Field(discriminator="type")
+    StartMessage | SourceStateMessage | StopMessage | PingMessage | AnswerCancelMessage,
+    Field(discriminator="type"),
 ]
 _client_message = TypeAdapter(ClientMessage)
 
 
-def parse_client_message(
-    text: str,
-) -> StartMessage | SourceStateMessage | StopMessage | PingMessage:
+AnyClientMessage = (
+    StartMessage | SourceStateMessage | StopMessage | PingMessage | AnswerCancelMessage
+)
+
+
+def parse_client_message(text: str) -> AnyClientMessage:
     if len(text.encode()) > MAX_TEXT_MESSAGE_BYTES:
         raise ProtocolError("Control message too large.")
     try:

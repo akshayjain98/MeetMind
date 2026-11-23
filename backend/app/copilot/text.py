@@ -1,0 +1,71 @@
+"""Cheap text heuristics: question-likeness, backchannels, normalization, duplicate similarity."""
+
+import hashlib
+import re
+
+_WORD = re.compile(r"[a-z0-9']+")
+
+QUESTION_STARTERS = {
+    "what", "why", "how", "when", "where", "which", "who", "whose", "whom",
+    "can", "could", "would", "will", "do", "does", "did", "is", "are", "was", "were",
+    "have", "has", "had", "should", "shall", "may", "might",
+}  # fmt: skip
+PROMPT_PHRASES = (
+    "tell me", "walk me through", "explain", "describe", "talk about", "talk me through",
+    "give me an example", "give an example", "what about", "how about", "elaborate",
+    "go into", "share", "take me through", "help me understand", "curious",
+)  # fmt: skip
+BACKCHANNELS = {
+    "ok", "okay", "great", "right", "sure", "thanks", "thank you", "mm hmm", "mhm", "yeah",
+    "yes", "no", "cool", "got it", "perfect", "alright", "all right", "nice", "i see",
+    "interesting", "makes sense", "awesome", "good", "very good", "understood", "hmm",
+}  # fmt: skip
+FILLERS = {"um", "uh", "so", "okay", "ok", "well", "like", "basically", "actually", "and", "right"}
+STOPWORDS = {
+    "the", "a", "an", "you", "your", "me", "i", "to", "of", "in", "on", "for", "and", "or",
+    "it", "that", "this", "is", "are", "was", "were", "do", "did", "does", "can", "could",
+    "would", "about",
+}  # fmt: skip
+
+
+def words(text: str) -> list[str]:
+    return _WORD.findall(text.lower())
+
+
+def normalize_question(text: str) -> str:
+    tokens = words(text)
+    while tokens and tokens[0] in FILLERS:
+        tokens.pop(0)
+    return " ".join(tokens)
+
+
+def question_hash(text: str) -> str:
+    return hashlib.sha256(normalize_question(text).encode()).hexdigest()
+
+
+def is_backchannel(text: str) -> bool:
+    normalized = " ".join(words(text))
+    return normalized in BACKCHANNELS or (len(normalized.split()) <= 2 and "?" not in text)
+
+
+def looks_like_question(text: str) -> bool:
+    if "?" in text:
+        return True
+    tokens = words(text)
+    while tokens and tokens[0] in FILLERS:
+        tokens.pop(0)
+    if not tokens:
+        return False
+    if tokens[0] in QUESTION_STARTERS and len(tokens) >= 3:
+        return True
+    lowered = " ".join(tokens)
+    return any(phrase in lowered for phrase in PROMPT_PHRASES)
+
+
+def similarity(a: str, b: str) -> float:
+    """Jaccard overlap of content words; 1.0 means the same question."""
+    sa = {w for w in words(a) if w not in STOPWORDS}
+    sb = {w for w in words(b) if w not in STOPWORDS}
+    if not sa or not sb:
+        return 1.0 if normalize_question(a) == normalize_question(b) else 0.0
+    return len(sa & sb) / len(sa | sb)

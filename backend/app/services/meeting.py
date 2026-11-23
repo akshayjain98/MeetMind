@@ -1,13 +1,26 @@
 import uuid
 from datetime import UTC, datetime
+from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError, NotFoundError
 from app.core.logging import get_logger
-from app.models import AudioSource, Meeting, MeetingStatus, Project, TranscriptSegment
+from app.models import (
+    AIAnswer,
+    AudioSource,
+    Meeting,
+    MeetingStatus,
+    Project,
+    TranscriptSegment,
+)
 from app.realtime.registry import SessionRegistry
-from app.repositories.meeting import MeetingRepository, transcript_for_meeting
+from app.repositories.meeting import (
+    MeetingRepository,
+    answers_for_meeting,
+    meeting_summaries,
+    transcript_for_meeting,
+)
 
 logger = get_logger(__name__)
 
@@ -72,3 +85,9 @@ class MeetingService:
 
     async def transcript(self, meeting: Meeting) -> list[TranscriptSegment]:
         return await transcript_for_meeting(self._session, meeting.id)
+
+    async def answers(self, meeting: Meeting) -> list[AIAnswer]:
+        return await answers_for_meeting(self._session, meeting.id)
+
+    async def summaries(self, owner_id: uuid.UUID) -> list[dict[str, Any]]:
+        return await meeting_summaries(self._session, owner_id)

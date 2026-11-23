@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 
-import type { MeetingRead, MeetingsApi } from "./api";
+import type { AnswerRead, MeetingRead, MeetingsApi } from "./api";
 import type { MediaDevicesLike } from "./audio/capture";
 import type { PipelineEvents, PipelineFactory } from "./audio/pipeline";
 import type { ControllerDeps, SocketLike } from "./controller";
@@ -94,6 +94,9 @@ export function makeRig(overrides: { devices?: Partial<MediaDevicesLike> } = {})
     end: vi.fn(async () => ({ ...MEETING, status: "ended" as const })),
     wsTicket: vi.fn(async () => `ticket-${sockets.length + 1}`),
     transcript: vi.fn(async () => []),
+    answers: vi.fn(async () => []),
+    get: vi.fn(async () => MEETING),
+    listAll: vi.fn(async () => []),
   };
 
   const devices: MediaDevicesLike = {
@@ -133,3 +136,23 @@ export function makeRig(overrides: { devices?: Partial<MediaDevicesLike> } = {})
   };
   return { deps, api, devices, sockets, streams, pipelines, calls };
 }
+
+/** Factory for answer payloads in tests. */
+export const answer = (o: Partial<AnswerRead> = {}): AnswerRead => ({
+  id: "a1",
+  meeting_id: "m1",
+  question_text: "How did you build the ledger?",
+  answer_text: "",
+  status: "streaming",
+  missing_information: [],
+  evidence: [],
+  parent_answer_id: null,
+  trigger_segment_id: null,
+  llm_model: "fake:v1",
+  first_token_ms: null,
+  total_ms: null,
+  error_message: null,
+  created_at: "2026-01-01T00:00:00Z",
+  completed_at: null,
+  ...o,
+});

@@ -104,8 +104,11 @@ export default defineConfig({
         // Offline deterministic embeddings, so e2e needs no API key.
         MEETMIND_EMBEDDING_PROVIDER: "hash",
         MEETMIND_EMBEDDING_DIMENSIONS: "256",
-        // Deterministic placeholder transcripts ("[speech 1.7s]"), so e2e needs no API key.
+        // Deterministic STT and LLM, so e2e needs no API key. The fake STT "hears" this
+        // interview question for every utterance; the fake LLM answers from retrieved evidence.
         MEETMIND_STT_PROVIDER: "fake",
+        MEETMIND_STT_FAKE_SCRIPT: "How did you design the payments ledger?",
+        MEETMIND_LLM_PROVIDER: "fake",
       },
     },
     {

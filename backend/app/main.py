@@ -4,6 +4,7 @@ uv run uvicorn --factory app.main:create_app --host 127.0.0.1 --port 8000
 """
 
 import re
+import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -12,6 +13,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.api.router import api_router
+from app.copilot.answerer import AnswerGenerator
+from app.copilot.copilot import Copilot
+from app.copilot.detector import QuestionDetector
 from app.core.config import Settings, get_settings
 from app.core.errors import register_error_handlers
 from app.core.logging import configure_logging, get_logger
@@ -28,8 +32,11 @@ from app.core.security import (
 )
 from app.db.session import create_engine, create_session_factory
 from app.providers.embeddings import build_embedding_provider
+from app.providers.llm import build_llm
 from app.rag.indexer import ChunkingConfig, KnowledgeIndexer
+from app.rag.retriever import RetrievedChunk, Retriever
 from app.rag.worker import IngestionWorker
+from app.realtime.audio import AudioConsumer, EmitFn
 from app.realtime.registry import SessionRegistry
 from app.storage.files import LocalFileStorage
 from app.stt.consumer import TranscriptionConsumer
@@ -60,16 +67,39 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     app.state.transcriber = transcriber
     # Live audio consumers, created per meeting connection.
-    app.state.audio_consumer_factory = lambda meeting_id, emit: [
-        TranscriptionConsumer(
+    llm = build_llm(settings)
+    app.state.llm = llm
+    detector = QuestionDetector(llm)
+
+    async def retrieve(project_id: uuid.UUID, query: str) -> list[RetrievedChunk]:
+        async with session_factory() as db:
+            retriever = Retriever(db, embedder)
+            return await retriever.search(project_id, query, k=settings.rag_top_k)
+
+    generator = AnswerGenerator(llm, retrieve)
+
+    def consumers(meeting_id: uuid.UUID, emit: EmitFn) -> list[AudioConsumer]:
+        copilot = Copilot(
+            meeting_id,
+            emit,
+            session_factory,
+            detector,
+            generator,
+            llm_model_id=llm.model_id,
+            turn_gap_ms=settings.copilot_turn_gap_ms,
+        )
+        transcription = TranscriptionConsumer(
             meeting_id,
             emit,
             transcriber,
             session_factory,
             segmenter_config=segmenter_config,
             partials=settings.stt_partials,
+            listener=copilot,
         )
-    ]
+        return [transcription, copilot]
+
+    app.state.audio_consumer_factory = consumers
     app.state.embedder = embedder
     app.state.ingestion_worker = worker
 

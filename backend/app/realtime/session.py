@@ -19,6 +19,7 @@ from app.realtime.audio import AudioConsumer, AudioConsumerFactory, SourceTracke
 from app.realtime.protocol import (
     PROTOCOL_VERSION,
     SAMPLE_RATE,
+    AnswerCancelMessage,
     CloseCode,
     PingMessage,
     ProtocolError,
@@ -177,6 +178,11 @@ class MeetingSession:
             elif isinstance(parsed, StopMessage):
                 await self._stop()
                 return
+            elif isinstance(parsed, AnswerCancelMessage):
+                for consumer in self._consumers:
+                    handler = getattr(consumer, "on_control", None)
+                    if handler is not None:
+                        await self._safely(handler(parsed))
             else:
                 raise ProtocolError("Meeting already started.")
 

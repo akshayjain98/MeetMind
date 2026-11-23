@@ -262,3 +262,44 @@ describe("LiveMeetingController transcript", () => {
     expect(t.api.transcript).toHaveBeenCalledWith("m1");
   });
 });
+
+describe("LiveMeetingController answers", () => {
+  const started = {
+    id: "a1",
+    meeting_id: "m1",
+    question_text: "Q?",
+    answer_text: "",
+    status: "streaming" as const,
+    missing_information: [],
+    evidence: [],
+    parent_answer_id: null,
+    trigger_segment_id: null,
+    llm_model: "fake:v1",
+    first_token_ms: null,
+    total_ms: null,
+    error_message: null,
+    created_at: "2026-01-01T00:00:00Z",
+    completed_at: null,
+  };
+
+  it("applies answer events and sends cancel requests", async () => {
+    const t = setup();
+    const socket = await startLive(t);
+    socket.serverSend({ type: "answer_started", answer: started });
+    socket.serverSend({ type: "answer_delta", answer_id: "a1", text: "Hello" });
+    expect(t.latest().answers.items[0]?.answer_text).toBe("Hello");
+    t.controller.cancelAnswer("a1");
+    expect(socket.json.at(-1)).toEqual({ type: "answer_cancel", answer_id: "a1" });
+  });
+
+  it("refetches answers after reconnecting", async () => {
+    vi.useFakeTimers();
+    const t = setup();
+    vi.mocked(t.api.answers).mockResolvedValue([{ ...started, status: "completed", answer_text: "Offline answer" }]);
+    (await startLive(t)).serverClose(1006);
+    await vi.advanceTimersByTimeAsync(500);
+    t.sockets[1]!.open();
+    t.sockets[1]!.serverSend({ type: "ready" });
+    await vi.waitFor(() => expect(t.latest().answers.items[0]?.answer_text).toBe("Offline answer"));
+  });
+});

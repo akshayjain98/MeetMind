@@ -1,15 +1,9 @@
 import type { Metadata } from "next";
 
-import { ComingSoon } from "@/components/common/coming-soon";
+import { MeetingHistoryScreen } from "@/features/answers/components/meeting-history-screen";
 
-export const metadata: Metadata = { title: "Suggested answers" };
+export const metadata: Metadata = { title: "Answers" };
 
-export default function Page() {
-  return (
-    <ComingSoon
-      title="Suggested answers"
-      description="Review the answers suggested during your meetings."
-      milestone={8}
-    />
-  );
+export default function AnswersPage() {
+  return <MeetingHistoryScreen />;
 }

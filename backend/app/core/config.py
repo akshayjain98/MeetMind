@@ -54,10 +54,22 @@ class Settings(BaseSettings):
     # "gemini": utterance transcription with a Gemini model. "fake": deterministic placeholder
     # text, for tests/e2e and keyless local runs.
     stt_provider: Literal["gemini", "fake"] = "gemini"
+    # Fake STT only: cycle through these lines instead of describing the audio (e2e scripting).
+    # Separate lines with "|" in the environment variable.
+    stt_fake_script: Annotated[list[str], NoDecode] = []
     stt_model: str = "gemini-3.5-flash"
     stt_partials: bool = True  # re-transcribe in-progress speech every ~2 s for live partials
     stt_silence_ms: int = Field(default=700, ge=200, le=3_000)  # pause that ends an utterance
     stt_max_utterance_ms: int = Field(default=15_000, ge=3_000, le=60_000)
+
+    # --- Answer copilot (LLM) ---
+    # "gemini" for real use. "fake": deterministic rule-based detection and templated answers built
+    # from the retrieved evidence, for tests/e2e and keyless local runs.
+    llm_provider: Literal["gemini", "fake"] = "gemini"
+    llm_model: str = "gemini-3.5-flash"
+    # Wait this long after the interviewer stops for more words, unless the turn already reads
+    # like a complete question.
+    copilot_turn_gap_ms: int = Field(default=1_500, ge=0, le=10_000)
 
     # --- Sessions & auth ---
     # Signing key for session cookies. If unset, a random key is generated once and persisted
@@ -68,6 +80,13 @@ class Settings(BaseSettings):
     # Secure cookies require HTTPS; plain-HTTP localhost dev must leave this False.
     session_cookie_secure: bool = False
     ws_ticket_ttl_seconds: int = Field(default=30, gt=0, le=300)
+
+    @field_validator("stt_fake_script", mode="before")
+    @classmethod
+    def _split_lines(cls, value: object) -> object:
+        if isinstance(value, str):
+            return [line.strip() for line in value.split("|") if line.strip()]
+        return value
 
     @field_validator("allowed_hosts", "allowed_origins", mode="before")
     @classmethod

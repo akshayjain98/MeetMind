@@ -50,6 +50,7 @@ def settings(migrated_database: str, tmp_path: Path) -> Settings:
         embedding_provider="hash",
         embedding_dimensions=256,
         stt_provider="fake",
+        llm_provider="fake",
     )
 
 

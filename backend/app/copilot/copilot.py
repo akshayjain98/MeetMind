@@ -1,0 +1,371 @@
+"""The live answer copilot for one meeting connection.
+
+Listens to final transcript segments, groups the interviewer's consecutive segments into turns,
+detects questions, suppresses duplicates, and streams grounded answers. At most one answer
+generates at a time: a new question cancels the previous one.
+"""
+
+import asyncio
+import contextlib
+import time
+import uuid
+from collections.abc import Callable, Coroutine
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.copilot.answerer import AnswerGenerator
+from app.copilot.context import CopilotContext, build_context
+from app.copilot.detector import QuestionDetector, should_answer
+from app.copilot.prompts import Line
+from app.copilot.text import looks_like_question, question_hash, similarity
+from app.core.logging import get_logger
+from app.models import (
+    AIAnswer,
+    AnswerStatus,
+    AudioSource,
+    Meeting,
+    Project,
+    SpeakerRole,
+    TranscriptSegment,
+    UserProfile,
+)
+from app.providers.llm import LLMError
+from app.realtime.audio import EmitFn
+from app.realtime.protocol import AnswerCancelMessage, AudioFrame, SourceState
+from app.schemas.answer import AnswerRead
+
+logger = get_logger(__name__)
+
+
+@dataclass
+class _Recent:
+    question: str
+    hash: str
+    answer_id: uuid.UUID
+    at: float
+
+
+@dataclass
+class _Active:
+    answer_id: uuid.UUID
+    task: asyncio.Task[None]
+
+
+def answer_payload(answer: AIAnswer) -> dict[str, Any]:
+    return AnswerRead.model_validate(answer).model_dump(mode="json")
+
+
+class Copilot:
+    HISTORY_LINES = 12
+    DUPLICATE_WINDOW_S = 600.0
+    SIMILARITY_THRESHOLD = 0.8
+
+    def __init__(
+        self,
+        meeting_id: uuid.UUID,
+        emit: EmitFn,
+        session_factory: async_sessionmaker[AsyncSession],
+        detector: QuestionDetector,
+        generator: AnswerGenerator,
+        *,
+        llm_model_id: str,
+        turn_gap_ms: int = 1_500,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._meeting_id = meeting_id
+        self._emit = emit
+        self._session_factory = session_factory
+        self._detector = detector
+        self._generator = generator
+        self._llm_model_id = llm_model_id
+        self._turn_gap_s = turn_gap_ms / 1000
+        self._clock = clock
+        self._context: CopilotContext | None = None
+        self._history: list[Line] = []
+        self._pending: list[TranscriptSegment] = []
+        self._gap_task: asyncio.Task[None] | None = None
+        self._turn_lock = asyncio.Lock()
+        self._tasks: set[asyncio.Task[Any]] = set()
+        self._active: _Active | None = None
+        self._recent: list[_Recent] = []
+        self._last_answer_id: uuid.UUID | None = None
+        self._log = logger.bind(meeting_id=str(meeting_id))
+
+    # ------------------------------------------------------------------ AudioConsumer
+
+    async def on_start(self, meeting_id: uuid.UUID, sources: list[AudioSource]) -> None:
+        async with self._session_factory() as db:
+            row = (
+                await db.execute(
+                    select(Project, UserProfile)
+                    .join(Meeting, Meeting.project_id == Project.id)
+                    .join(UserProfile, UserProfile.id == Project.profile_id)
+                    .where(Meeting.id == self._meeting_id)
+                )
+            ).first()
+            if row is not None:
+                self._context = build_context(row[1], row[0])
+            # Resume after a reconnect: recent conversation and answers.
+            segments = (
+                await db.scalars(
+                    select(TranscriptSegment)
+                    .where(TranscriptSegment.meeting_id == self._meeting_id)
+                    .order_by(TranscriptSegment.start_ms.desc())
+                    .limit(self.HISTORY_LINES)
+                )
+            ).all()
+            self._history = [_line(s) for s in reversed(segments)]
+            answers = (
+                await db.scalars(
+                    select(AIAnswer)
+                    .where(AIAnswer.meeting_id == self._meeting_id)
+                    .order_by(AIAnswer.created_at.desc())
+                    .limit(20)
+                )
+            ).all()
+        now_wall, now = datetime.now(UTC), self._clock()
+        self._recent = [
+            _Recent(
+                a.question_text,
+                a.question_hash,
+                a.id,
+                now - (now_wall - a.created_at).total_seconds(),
+            )
+            for a in reversed(answers)
+        ]
+        if answers:
+            self._last_answer_id = answers[0].id
+
+    async def on_audio(self, frame: AudioFrame) -> None:
+        return None
+
+    async def on_source_state(self, source: AudioSource, state: SourceState) -> None:
+        return None
+
+    async def on_control(self, message: object) -> None:
+        if isinstance(message, AnswerCancelMessage):
+            active = self._active
+            if active is not None and active.answer_id == message.answer_id:
+                active.task.cancel()
+
+    async def on_stop(self, *, ended: bool) -> None:
+        if self._gap_task is not None:
+            self._gap_task.cancel()
+        if self._active is not None:
+            self._active.task.cancel()
+        tasks = list(self._tasks)
+        for task in tasks:
+            if task is not self._active_task():
+                task.cancel()
+        if tasks:
+            await asyncio.wait(tasks, timeout=10)
+
+    # ------------------------------------------------------------------ transcript listener
+
+    async def on_speech(self, source: AudioSource, speaking: bool) -> None:
+        if source != AudioSource.TAB:
+            return
+        if speaking:
+            # The interviewer is still talking: wait for the rest of the turn.
+            if self._gap_task is not None:
+                self._gap_task.cancel()
+                self._gap_task = None
+        elif self._pending and self._gap_task is None:
+            self._schedule_turn(delay=self._turn_gap_s)
+
+    async def on_final(self, segment: TranscriptSegment) -> None:
+        if segment.speaker_role != SpeakerRole.INTERVIEWER:
+            self._history.append(_line(segment))
+            return
+        self._pending.append(segment)
+        turn = " ".join(s.text for s in self._pending)
+        # Complete-looking questions go straight away; otherwise give the interviewer a moment.
+        self._schedule_turn(delay=0.0 if looks_like_question(turn) else self._turn_gap_s)
+
+    # ------------------------------------------------------------------ turns
+
+    def _schedule_turn(self, *, delay: float) -> None:
+        if self._gap_task is not None:
+            self._gap_task.cancel()
+
+        async def run() -> None:
+            if delay:
+                await asyncio.sleep(delay)
+            self._gap_task = None
+            await self._process_turn()
+
+        self._gap_task = self._spawn(run())
+
+    async def _process_turn(self) -> None:
+        async with self._turn_lock:
+            segments, self._pending = self._pending, []
+            if not segments or self._context is None:
+                return
+            turn = " ".join(s.text for s in segments)
+            history = self._history[-self.HISTORY_LINES :]
+            self._history.extend(_line(s) for s in segments)
+
+            detection = await self._detector.detect(self._context, history, turn)
+            if not should_answer(detection):
+                return
+            assert detection is not None
+            question = detection.standalone_question.strip() or turn
+
+            duplicate = self._find_duplicate(question)
+            if duplicate is not None:
+                self._log.info("question_duplicate", answer_id=str(duplicate))
+                await self._emit(
+                    {
+                        "type": "question_duplicate",
+                        "answer_id": str(duplicate),
+                        "question": question,
+                    }
+                )
+                return
+            await self._start_answer(
+                question,
+                trigger=segments[-1].id,
+                parent=self._last_answer_id if detection.is_follow_up else None,
+                history=[*history, Line("Interviewer", turn)],
+            )
+
+    def _find_duplicate(self, question: str) -> uuid.UUID | None:
+        now, digest = self._clock(), question_hash(question)
+        for recent in reversed(self._recent):
+            if now - recent.at > self.DUPLICATE_WINDOW_S:
+                continue
+            if (
+                recent.hash == digest
+                or similarity(recent.question, question) >= self.SIMILARITY_THRESHOLD
+            ):
+                return recent.answer_id
+        return None
+
+    # ------------------------------------------------------------------ answers
+
+    async def _start_answer(
+        self,
+        question: str,
+        *,
+        trigger: uuid.UUID,
+        parent: uuid.UUID | None,
+        history: list[Line],
+    ) -> None:
+        await self._cancel_active()
+        async with self._session_factory() as db:
+            answer = AIAnswer(
+                meeting_id=self._meeting_id,
+                trigger_segment_id=trigger,
+                parent_answer_id=parent,
+                question_text=question,
+                question_hash=question_hash(question),
+                status=AnswerStatus.STREAMING,
+                llm_provider=self._llm_model_id.split(":", 1)[0],
+                llm_model=self._llm_model_id,
+            )
+            db.add(answer)
+            await db.commit()
+            await db.refresh(answer)
+        self._recent.append(_Recent(question, answer.question_hash, answer.id, self._clock()))
+        self._last_answer_id = answer.id
+        await self._emit({"type": "answer_started", "answer": answer_payload(answer)})
+        task = self._spawn(self._run_answer(answer.id, question, history))
+        self._active = _Active(answer.id, task)
+
+    async def _run_answer(self, answer_id: uuid.UUID, question: str, history: list[Line]) -> None:
+        assert self._context is not None
+        parts: list[str] = []
+
+        async def on_delta(text: str) -> None:
+            parts.append(text)
+            await self._emit({"type": "answer_delta", "answer_id": str(answer_id), "text": text})
+
+        try:
+            result = await self._generator.generate(self._context, history, question, on_delta)
+        except asyncio.CancelledError:
+            await self._finish(answer_id, AnswerStatus.CANCELLED, text="".join(parts).strip())
+            raise
+        except LLMError as exc:
+            await self._finish(answer_id, AnswerStatus.FAILED, text="".join(parts), error=str(exc))
+            return
+        except Exception:
+            self._log.exception("answer_generation_failed")
+            await self._finish(
+                answer_id,
+                AnswerStatus.FAILED,
+                text="".join(parts),
+                error="Answer generation failed.",
+            )
+            return
+        finally:
+            if self._active is not None and self._active.answer_id == answer_id:
+                self._active = None
+        await self._finish(
+            answer_id,
+            AnswerStatus.COMPLETED,
+            text=result.text,
+            missing=result.missing_information,
+            evidence=result.evidence,
+            first_token_ms=result.first_token_ms,
+            total_ms=result.total_ms,
+        )
+
+    async def _finish(
+        self,
+        answer_id: uuid.UUID,
+        status: AnswerStatus,
+        *,
+        text: str,
+        missing: list[str] | None = None,
+        evidence: list[dict[str, Any]] | None = None,
+        first_token_ms: int | None = None,
+        total_ms: int | None = None,
+        error: str | None = None,
+    ) -> None:
+        async with self._session_factory() as db:
+            answer = await db.get(AIAnswer, answer_id)
+            if answer is None:
+                return
+            answer.status = status
+            answer.answer_text = text
+            answer.missing_information = missing or []
+            answer.evidence = evidence or []
+            answer.first_token_ms = first_token_ms
+            answer.total_ms = total_ms
+            answer.error_message = error
+            answer.completed_at = datetime.now(UTC)
+            await db.commit()
+            await db.refresh(answer)
+        kind = {
+            AnswerStatus.COMPLETED: "answer_completed",
+            AnswerStatus.CANCELLED: "answer_cancelled",
+            AnswerStatus.FAILED: "answer_failed",
+        }[status]
+        await self._emit({"type": kind, "answer": answer_payload(answer)})
+        self._log.info("answer_finished", status=status.value, total_ms=total_ms)
+
+    async def _cancel_active(self) -> None:
+        active, self._active = self._active, None
+        if active is not None and not active.task.done():
+            active.task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await active.task
+
+    def _active_task(self) -> asyncio.Task[None] | None:
+        return self._active.task if self._active else None
+
+    def _spawn(self, coro: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
+        task = asyncio.create_task(coro)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return task
+
+
+def _line(segment: TranscriptSegment) -> Line:
+    if segment.speaker_role == SpeakerRole.INTERVIEWER:
+        return Line("Interviewer", segment.text)
+    return Line("You", segment.text)
