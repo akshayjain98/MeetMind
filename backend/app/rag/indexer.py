@@ -27,7 +27,6 @@ from app.rag.extraction import (
     extract_sections,
 )
 from app.rag.project_fields import FIELD_LABELS, render_project_sections
-from app.rag.vector_store import VectorItem, VectorStore
 from app.storage.files import LocalFileStorage
 
 logger = get_logger(__name__)
@@ -50,13 +49,11 @@ class KnowledgeIndexer:
         self,
         session: AsyncSession,
         embedder: EmbeddingProvider,
-        vectors: VectorStore,
         storage: LocalFileStorage,
         chunking: ChunkingConfig,
     ) -> None:
         self._session = session
         self._embedder = embedder
-        self._vectors = vectors
         self._storage = storage
         self._chunking = chunking
 
@@ -80,8 +77,7 @@ class KnowledgeIndexer:
                 sections, size=self._chunking.size, overlap=self._chunking.overlap
             )
 
-            # Reprocessing replaces any previous chunks for this document.
-            await self._vectors.delete_document(doc.id)
+            # Reprocessing replaces any previous chunks (and their vectors) for this document.
             await self._session.execute(
                 delete(ProjectKnowledge).where(ProjectKnowledge.document_id == doc.id)
             )
@@ -114,7 +110,6 @@ class KnowledgeIndexer:
 
     async def _fail_document(self, document_id: uuid.UUID, message: str) -> None:
         await self._session.rollback()
-        await self._vectors.delete_document(document_id)
         await self._session.execute(
             delete(ProjectKnowledge).where(ProjectKnowledge.document_id == document_id)
         )
@@ -165,7 +160,6 @@ class KnowledgeIndexer:
                 stale.append(row.id)
 
         if stale:
-            await self._vectors.delete_ids(stale)
             await self._session.execute(
                 delete(ProjectKnowledge).where(ProjectKnowledge.id.in_(stale))
             )
@@ -241,20 +235,14 @@ class KnowledgeIndexer:
         heads = list(headers) if headers is not None else [header or ""] * len(rows)
         texts = [embedding_text(h, r) for h, r in zip(heads, rows, strict=True)]
         vectors = await self._embedder.embed_documents(texts)
-        await self._vectors.upsert(
-            [
-                VectorItem(
-                    id=row.id,
-                    embedding=vector,
-                    project_id=row.project_id,
-                    document_id=row.document_id,
-                )
-                for row, vector in zip(rows, vectors, strict=True)
-            ]
-        )
+        # The vector lives on the row itself, so it commits (or rolls back) with the chunk.
         now = datetime.now(UTC)
-        for row in rows:
-            row.embedding_model, row.embedded_at = self._embedder.model_id, now
+        for row, vector in zip(rows, vectors, strict=True):
+            row.embedding, row.embedding_model, row.embedded_at = (
+                vector,
+                self._embedder.model_id,
+                now,
+            )
 
 
 def embedding_text(header: str, row: ProjectKnowledge) -> str:

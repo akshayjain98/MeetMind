@@ -79,10 +79,6 @@ class Settings(BaseSettings):
         return Path(self.data_dir) / "uploads"
 
     @property
-    def chroma_dir(self) -> Path:
-        return Path(self.data_dir) / "chroma"
-
-    @property
     def is_production(self) -> bool:
         return self.environment == "production"
 

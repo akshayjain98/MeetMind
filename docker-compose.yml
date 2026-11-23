@@ -1,16 +1,15 @@
 services:
   postgres:
-    image: postgres:17-alpine
+    image: pgvector/pgvector:0.8.1-pg17
     container_name: meetmind-postgres
     environment:
       POSTGRES_USER: meetmind
       POSTGRES_PASSWORD: meetmind
       POSTGRES_DB: meetmind
     ports:
-      # Bound to loopback only (local-first). 5433 avoids clashing with a host Postgres on 5432.
       - "127.0.0.1:5433:5432"
     volumes:
-      - meetmind-pgdata:/var/lib/postgresql/data
+      - meetmind-pgvector-data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U meetmind -d meetmind"]
       interval: 2s
@@ -18,4 +17,4 @@ services:
       retries: 20
 
 volumes:
-  meetmind-pgdata:
+  meetmind-pgvector-data:

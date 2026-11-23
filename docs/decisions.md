@@ -3,6 +3,7 @@
 Short ADR-style records. Newest at the bottom.
 
 ### D1. PostgreSQL is the source of truth; ChromaDB is a derived index
+*Superseded by D37 (pgvector): embeddings now live in Postgres too.*
 Every chunk is a `project_knowledge` row, and its UUID is the Chroma vector id. The vector index can
 be dropped and rebuilt from Postgres, so backups, deletes and authorization have a single authority.
 **Trade-off:** chunk text is stored twice (Postgres + Chroma metadata). Acceptable at MVP scale.
@@ -36,7 +37,7 @@ The MVP supports one profile, but every project-scoped query is filtered by owne
 "project-level authorization" now and keeps multi-profile possible without a rewrite.
 
 ### D8. Python 3.13 + uv; async SQLAlchemy 2.x with asyncpg
-3.13 has broad wheel coverage for the AI/RAG stack (ChromaDB, document extractors). An async
+3.13 has broad wheel coverage for the AI/RAG stack (pgvector, document extractors). An async
 stack fits WebSocket/streaming workloads. Alembic uses an async `env.py`.
 
 ### D9. Gemini as default LLM + embedding provider, behind protocols
@@ -147,6 +148,7 @@ status, unembedded rows) plus a recovery job at startup, not from the queue itse
 itself a queued job, so a database that's down at boot doesn't crash startup.
 
 ### D32. One Chroma collection per embedding model
+*Superseded by D37: the model is now a row-level filter (`embedding_model`), not a collection.*
 Vectors from different models or dimensions can't share an index. The collection name is a hash
 of `model_id` (e.g. `gemini:gemini-embedding-001@768`), and every row records its
 `embedding_model`. Changing the model means rows get re-embedded at startup and old collections
@@ -160,8 +162,8 @@ vectors aren't unit length. Revisit when a newer text embedding model is confirm
 configuration only.
 
 ### D34. `hash` embedding provider for tests and e2e
-Deterministic feature hashing (unigrams + bigrams), so the whole pipeline, including real Chroma,
-runs offline in CI with stable results. It's explicitly lexical, not semantic, and never the
+Deterministic feature hashing (unigrams + bigrams), so the whole pipeline, including real pgvector
+search, runs offline in CI with stable results. It's explicitly lexical, not semantic, and never the
 default.
 
 ### D35. Project fields indexed alongside documents
@@ -184,3 +186,25 @@ so a future matcher change can't silently corrupt uploads.
   live check.
 - No Content-Security-Policy yet. Next's inline bootstrap scripts need a nonce setup, so it's worth
   doing once the page set stabilizes.
+
+### D37. pgvector instead of ChromaDB
+Embeddings moved into Postgres: a dimensionless `vector` column on `project_knowledge`, next to the
+chunk it belongs to. One store instead of two means a chunk and its vector commit or roll back
+together, cascades delete both, backups cover both, and the `project_id` filter is plain SQL.
+That removes the reconcile-after-search step and the stale-vector cases. It also drops a heavy
+dependency (chromadb and its transitive deps).
+- **Mixed models.** The column has no fixed dimension, because the model (and so the dimension)
+  is configuration. `embedding_model` records the producer, and every search filters on it, so
+  vectors of different models or sizes are never compared. A CHECK keeps `embedding` and
+  `embedding_model` set or unset together. A model change re-embeds in place at startup.
+- **Exact search, no ANN index.** Search is a sequential scan of one project's rows (btree on
+  `project_id`), which is fast for a single user's projects and gives exact results. HNSW with a
+  per-project post-filter could miss hits, and HNSW on `vector` caps at 2,000 dims anyway. If a
+  project ever grows to ~100k chunks, add a partial expression index per model (e.g.
+  `USING hnsw ((embedding::vector(768)) vector_cosine_ops) WHERE embedding_model = '…'`).
+- **Image.** `pgvector/pgvector:0.8.1-pg17` (Debian) replaces `postgres:17-alpine`. The old
+  musl data directory isn't collation-safe under glibc, so data moved by `pg_dump`/`pg_restore`
+  into a new volume (`meetmind-pgvector-data`). The old volume is left untouched as a rollback.
+- **Data migration.** Revision 0003 adds the column and marks rows unembedded, and
+  `scripts/migrate_chroma_to_pgvector.py` (run with `uv run --with chromadb`) copies the old
+  vectors back by row id. Anything it can't fill is re-embedded by startup recovery.

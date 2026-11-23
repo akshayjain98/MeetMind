@@ -22,13 +22,8 @@ Kafka events with an outbox table; consumers are idempotent.
 """
 
 
-def files_outside_chroma(data_dir: Path) -> list[Path]:
-    chroma = data_dir / "chroma"
-    return [
-        p
-        for p in data_dir.rglob("*")
-        if p.is_file() and not p.is_relative_to(chroma) and p.name != ".secret_key"
-    ]
+def data_files(data_dir: Path) -> list[Path]:
+    return [p for p in data_dir.rglob("*") if p.is_file() and p.name != ".secret_key"]
 
 
 async def drain(app: FastAPI) -> None:
@@ -136,9 +131,9 @@ async def test_path_traversal_filename_is_neutralized(
     response = await upload(client, project_id, "../../../../tmp/pwned.txt", b"hello")
     assert response.status_code == 201
     assert response.json()["original_filename"] == "pwned.txt"
-    # The only file written (outside Chroma's own storage) is inside this project's upload dir,
+    # The only file written is inside this project's upload dir,
     # under a generated name.
-    written = files_outside_chroma(Path(settings.data_dir))
+    written = data_files(Path(settings.data_dir))
     assert [p.parent.name for p in written] == [project_id]
     assert written[0].parent.parent.name == "uploads"
     assert written[0].name != "pwned.txt"

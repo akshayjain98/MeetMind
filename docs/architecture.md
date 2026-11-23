@@ -31,8 +31,7 @@ flowchart LR
     ING[Ingestion pipeline]
   end
 
-  PG[(PostgreSQL<br/>source of truth)]
-  CH[(ChromaDB<br/>derived vector index)]
+  PG[(PostgreSQL + pgvector<br/>source of truth, incl. embeddings)]
   FS[(Local filesystem<br/>uploads)]
   LLM[[Gemini LLM]]
   EMB[[Gemini embeddings]]
@@ -43,11 +42,11 @@ flowchart LR
   UI -- REST --> REST
   WS --> SESS --> STT --> STTP
   SESS --> QD --> GEN
-  GEN --> RAG --> CH
+  GEN --> RAG --> PG
   GEN --> LLM
   QD --> LLM
   REST --> ING --> FS
-  ING --> EMB --> CH
+  ING --> EMB --> PG
   REST --> PG
   SESS --> PG
 ```
@@ -221,7 +220,7 @@ erDiagram
 | `user_profiles` | Professional profile; also the authorization principal | experience, skills, responsibilities, communication style as JSONB |
 | `projects` | The project being interviewed about | structured fields (overview, country, technologies, architecture, features, contribution, challenges, implementation details); unique `(profile_id, name)` |
 | `project_documents` | Uploaded file metadata | bytes on disk at server-generated `stored_path`; unique `(project_id, sha256)` dedupes uploads; status lifecycle |
-| `project_knowledge` | Retrievable chunks from documents **and** structured project fields | row id = Chroma vector id; `embedding_model` tracks re-embedding needs; CHECK ties `source_type` to `document_id` |
+| `project_knowledge` | Retrievable chunks from documents **and** structured project fields | `embedding` (pgvector, dimensionless) on the same row; `embedding_model` says which model made it and drives re-embedding; CHECKs tie `source_type` to `document_id` and `embedding` to `embedding_model` |
 | `meetings` | One copilot session for one project | `settings` JSONB snapshots provider/model choices |
 | `transcript_segments` | Final transcript segments | `source` (microphone/tab), `speaker_role`, `start_ms`/`end_ms` offsets, unique `(meeting_id, sequence)` |
 | `ai_answers` | Generated suggestions | `question_hash` for dedupe, `evidence` + `missing_information` for grounding, latency metrics, follow-up link |
@@ -241,9 +240,9 @@ flowchart LR
   X --> C["Chunk<br/>~1200 chars, 200 overlap<br/>paragraph → sentence → word"]
   C --> K[(project_knowledge rows)]
   K --> E[Embed<br/>Gemini, batches of 64]
-  E --> CH[(Chroma collection<br/>per embedding model)]
-  QRY[Question] --> EQ[Embed query] --> CH
-  CH -->|ids + scores| R["Re-read rows from Postgres<br/>filtered by project_id + model"]
+  E -->|"vector on the same row"| K
+  QRY[Question] --> EQ[Embed query] --> R["One SQL query: cosine distance (&lt;=&gt;)<br/>WHERE project_id + current model<br/>ORDER BY distance LIMIT k"]
+  K --> R
 ```
 
 - **Ingestion is asynchronous.** Upload returns 201 with `status=uploaded`. A single in-process
@@ -263,19 +262,18 @@ flowchart LR
 - **Embeddings carry context; storage doesn't.** The embedded text is
   `"Document: design.pdf — page 3\n\n<chunk>"`, while the stored chunk is the plain text that
   answer generation will quote.
-- **Retrieval** embeds the query (task type `RETRIEVAL_QUERY`) and over-fetches 2k hits from
-  Chroma, filtered by `project_id`. It then re-reads the hits from Postgres filtered by
-  `project_id` and the current model, keeping vector rank. Stale or foreign vectors are dropped,
-  so the derived index can't leak or resurrect data.
+- **Retrieval** embeds the query (task type `RETRIEVAL_QUERY`) and runs one pgvector query over
+  `project_knowledge`: cosine distance, filtered by `project_id` and the current
+  `embedding_model`, top k. Vectors and chunks are the same row, so there are no stale or foreign
+  vectors to reconcile. The search is exact (no ANN index); see D37.
 - **Recovery.** At startup a queued job re-enqueues documents stuck in uploaded/processing,
   re-syncs project fields, and embeds rows with no vector for the current model. That covers
-  crashes, a missing API key, and an embedding-model change. Collections from old models are pruned.
-- **Cleanup.** Deleting a document removes its file, chunks (cascade) and vectors. Deleting a
-  project removes its upload directory and its vectors.
+  crashes, a missing API key, and an embedding-model change (old vectors are overwritten in place).
+- **Cleanup.** Deleting a document removes its file and, by cascade, its chunks and their vectors.
+  Deleting a project also removes its upload directory.
 - **Providers.** `EmbeddingProvider` protocol: `gemini` (default, `gemini-embedding-001`, 768
   dims, normalized, retry with backoff on 408/429/5xx) or `hash` (deterministic, offline, lexical;
-  used by tests and e2e). ChromaDB runs with telemetry disabled and never loads its own embedding
-  model.
+  used by tests and e2e). Vectors are written in the same transaction as their chunk rows.
 
 ## 5. Live meeting pipeline
 
@@ -379,7 +377,7 @@ Structured JSON logs with `request_id` and `meeting_id` context. Answer latency 
 | 2 | Backend foundation (app factory, DI, logging, errors, auth, health) | ✅ done |
 | 3 | Frontend foundation (Next.js, Tailwind, shadcn/ui, Zustand, API client) | ✅ done |
 | 4 | Profile & project management (REST + screens) | ✅ done |
-| 5 | RAG (upload, extraction, chunking, embeddings, Chroma, retrieval) | ✅ done — awaiting review |
+| 5 | RAG (upload, extraction, chunking, embeddings, pgvector, retrieval) | ✅ done — awaiting review |
 | 6 | Audio capture & binary WS streaming | |
 | 7 | Transcription (partial/final, timestamps, sources) | |
 | 8 | Question detection & streamed answer generation | |

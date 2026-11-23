@@ -1,4 +1,4 @@
-"""Indexer + retriever against real Postgres and a real (temp-dir) ChromaDB."""
+"""Indexer + retriever against real Postgres with pgvector."""
 
 import hashlib
 import uuid
@@ -20,7 +20,6 @@ from app.providers.embeddings.hashing import HashingEmbeddingProvider
 from app.rag.extraction import CONTENT_TYPES, DocumentKind
 from app.rag.indexer import ChunkingConfig, KnowledgeIndexer
 from app.rag.retriever import Retriever
-from app.rag.vector_store import ChromaVectorStore, create_chroma_client
 from app.storage.files import LocalFileStorage
 from tests.integration.test_models import make_profile
 
@@ -46,27 +45,19 @@ class Rig:
     def __init__(self, session: AsyncSession, tmp_path: Path, embedder: CountingEmbedder) -> None:
         self.session = session
         self.storage = LocalFileStorage(tmp_path)
-        self.client = create_chroma_client(tmp_path / "chroma")
         self.embedder = embedder
-        self.vectors = ChromaVectorStore(self.client, embedder.model_id)
         self.indexer = KnowledgeIndexer(
-            session, embedder, self.vectors, self.storage, ChunkingConfig(size=300, overlap=50)
+            session, embedder, self.storage, ChunkingConfig(size=300, overlap=50)
         )
-        self.retriever = Retriever(session, embedder, self.vectors)
+        self.retriever = Retriever(session, embedder)
 
     def with_embedder(self, embedder: CountingEmbedder) -> "Rig":
         rig = Rig.__new__(Rig)
-        rig.session, rig.storage, rig.client, rig.embedder = (
-            self.session,
-            self.storage,
-            self.client,
-            embedder,
-        )
-        rig.vectors = ChromaVectorStore(self.client, embedder.model_id)
+        rig.session, rig.storage, rig.embedder = self.session, self.storage, embedder
         rig.indexer = KnowledgeIndexer(
-            self.session, embedder, rig.vectors, self.storage, ChunkingConfig(size=300, overlap=50)
+            self.session, embedder, self.storage, ChunkingConfig(size=300, overlap=50)
         )
-        rig.retriever = Retriever(self.session, embedder, rig.vectors)
+        rig.retriever = Retriever(self.session, embedder)
         return rig
 
     async def project(self, **fields: object) -> Project:
@@ -232,14 +223,35 @@ async def test_retrieval_is_scoped_to_the_project(rig: Rig) -> None:
     assert ids and ids <= mine_ids
 
 
-async def test_stale_vectors_are_ignored(rig: Rig) -> None:
+async def test_unembedded_rows_are_not_returned(rig: Rig) -> None:
     project = await rig.project(overview="Kafka", features=[], challenges=[], technologies=[])
     await rig.indexer.sync_project_fields(project.id)
-    # Simulate a crash after vectors were written but rows were removed.
-    from sqlalchemy import delete
+    assert await rig.retriever.search(project.id, "kafka", k=5)
+    # Simulate rows whose embedding failed or is still pending.
+    from sqlalchemy import update
 
-    await rig.session.execute(delete(ProjectKnowledge))
+    await rig.session.execute(
+        update(ProjectKnowledge).values(embedding=None, embedding_model=None, embedded_at=None)
+    )
     assert await rig.retriever.search(project.id, "kafka", k=5) == []
+
+
+async def test_vector_is_stored_on_the_row(rig: Rig) -> None:
+    project = await rig.project(overview="Kafka", features=[], challenges=[], technologies=[])
+    await rig.indexer.sync_project_fields(project.id)
+    vectors = (await rig.session.scalars(select(ProjectKnowledge.embedding))).all()
+    assert vectors and all(v is not None and len(v) == rig.embedder.dimensions for v in vectors)
+
+
+async def test_embedding_and_model_must_be_set_together(rig: Rig) -> None:
+    from sqlalchemy import update
+    from sqlalchemy.exc import IntegrityError
+
+    project = await rig.project(overview="Kafka", features=[], challenges=[], technologies=[])
+    await rig.indexer.sync_project_fields(project.id)
+    with pytest.raises(IntegrityError):
+        async with rig.session.begin_nested():
+            await rig.session.execute(update(ProjectKnowledge).values(embedding=None))
 
 
 async def test_model_change_reembeds_pending_rows(rig: Rig) -> None:

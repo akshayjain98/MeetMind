@@ -19,7 +19,6 @@ from app.models import Project, UserProfile
 from app.providers.embeddings import EmbeddingProvider
 from app.rag.hooks import RagKnowledgeHooks
 from app.rag.retriever import Retriever
-from app.rag.vector_store import VectorStore
 from app.rag.worker import IngestionWorker
 from app.repositories.document import DocumentRepository
 from app.repositories.profile import ProfileRepository
@@ -58,11 +57,6 @@ def get_embedder(request: Request) -> EmbeddingProvider:
     return embedder
 
 
-def get_vector_store(request: Request) -> VectorStore:
-    vectors: VectorStore = request.app.state.vector_store
-    return vectors
-
-
 def get_file_storage(request: Request) -> LocalFileStorage:
     storage: LocalFileStorage = request.app.state.file_storage
     return storage
@@ -75,7 +69,6 @@ def get_ingestion_worker(request: Request) -> IngestionWorker:
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 EmbedderDep = Annotated[EmbeddingProvider, Depends(get_embedder)]
-VectorStoreDep = Annotated[VectorStore, Depends(get_vector_store)]
 StorageDep = Annotated[LocalFileStorage, Depends(get_file_storage)]
 WorkerDep = Annotated[IngestionWorker, Depends(get_ingestion_worker)]
 SignerDep = Annotated[SessionSigner, Depends(get_session_signer)]
@@ -124,31 +117,28 @@ def get_project_service(
     session: SessionDep,
     projects: ProjectRepoDep,
     worker: WorkerDep,
-    vectors: VectorStoreDep,
     storage: StorageDep,
 ) -> ProjectService:
-    return ProjectService(session, projects, RagKnowledgeHooks(worker, vectors, storage))
+    return ProjectService(session, projects, RagKnowledgeHooks(worker, storage))
 
 
 def get_document_service(
     session: SessionDep,
     settings: SettingsDep,
     worker: WorkerDep,
-    vectors: VectorStoreDep,
     storage: StorageDep,
 ) -> DocumentService:
     return DocumentService(
         session,
         DocumentRepository(session),
         storage,
-        vectors,
         worker,
         max_upload_bytes=settings.max_upload_bytes,
     )
 
 
-def get_retriever(session: SessionDep, embedder: EmbedderDep, vectors: VectorStoreDep) -> Retriever:
-    return Retriever(session, embedder, vectors)
+def get_retriever(session: SessionDep, embedder: EmbedderDep) -> Retriever:
+    return Retriever(session, embedder)
 
 
 ProfileServiceDep = Annotated[ProfileService, Depends(get_profile_service)]

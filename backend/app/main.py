@@ -29,7 +29,6 @@ from app.core.security import (
 from app.db.session import create_engine, create_session_factory
 from app.providers.embeddings import build_embedding_provider
 from app.rag.indexer import ChunkingConfig, KnowledgeIndexer
-from app.rag.vector_store import ChromaVectorStore, create_chroma_client
 from app.rag.worker import IngestionWorker
 from app.storage.files import LocalFileStorage
 
@@ -45,16 +44,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.session_factory = session_factory
 
     embedder = build_embedding_provider(settings)
-    vector_store = ChromaVectorStore(create_chroma_client(settings.chroma_dir), embedder.model_id)
-    vector_store.prune_other_collections()
     storage: LocalFileStorage = app.state.file_storage
     chunking = ChunkingConfig(size=settings.rag_chunk_size, overlap=settings.rag_chunk_overlap)
     worker = IngestionWorker(
         session_factory,
-        lambda session: KnowledgeIndexer(session, embedder, vector_store, storage, chunking),
+        lambda session: KnowledgeIndexer(session, embedder, storage, chunking),
     )
     app.state.embedder = embedder
-    app.state.vector_store = vector_store
     app.state.ingestion_worker = worker
 
     worker.start()

@@ -13,7 +13,7 @@ Docker, [uv](https://docs.astral.sh/uv/), Node 20+ (frontend, from Milestone 3).
 ## Backend quickstart
 
 ```bash
-docker compose up -d --wait          # Postgres on 127.0.0.1:5433
+docker compose up -d --wait          # Postgres + pgvector on 127.0.0.1:5433
 cd backend
 cp .env.example .env
 uv sync

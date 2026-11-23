@@ -51,8 +51,8 @@ class ProjectService:
         return project
 
     async def delete(self, project: Project) -> None:
-        # ON DELETE CASCADE removes documents, knowledge, meetings, transcripts and answers;
-        # the hook then clears vectors and uploaded files.
+        # ON DELETE CASCADE removes documents, knowledge chunks (with their vectors), meetings,
+        # transcripts and answers; the hook then removes uploaded files.
         project_id = project.id
         await self._projects.delete(project)
         await self._session.commit()

@@ -7,10 +7,10 @@ dependencies = [
     "alembic>=1.20.1",
     "argon2-cffi>=25.1.0",
     "asyncpg>=0.32.0",
-    "chromadb>=1.5.9",
     "fastapi>=0.165.0",
     "google-genai>=3.6.1",
     "itsdangerous>=2.2.0",
+    "pgvector>=0.5.1",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.3",
     "pypdf>=7.1.1",
@@ -63,4 +63,9 @@ known-third-party = ["alembic"]
 
 [[tool.mypy.overrides]]
 module = ["asyncpg", "asyncpg.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# Only the one-off scripts/migrate_chroma_to_pgvector.py uses it, via `uv run --with chromadb`.
+module = ["chromadb", "chromadb.*"]
 ignore_missing_imports = true

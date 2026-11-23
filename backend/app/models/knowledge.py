@@ -2,6 +2,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
+from pgvector.sqlalchemy import VECTOR
 from sqlalchemy import CheckConstraint, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -14,8 +15,11 @@ if TYPE_CHECKING:
 
 
 class ProjectKnowledge(UUIDPrimaryKeyMixin, TimestampMixin, Base):
-    """A retrievable text chunk. Postgres is the source of truth; the ChromaDB index is derived
-    from these rows (vector id == row id) and can be rebuilt at any time."""
+    """A retrievable text chunk and its embedding (pgvector), stored together in one row.
+
+    The vector column is dimensionless because the dimension depends on the configured embedding
+    model; ``embedding_model`` says which model produced it, and every search filters on it, so
+    vectors from different models are never compared."""
 
     __tablename__ = "project_knowledge"
     __table_args__ = (
@@ -24,6 +28,10 @@ class ProjectKnowledge(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             name="document_id_matches_source_type",
         ),
         CheckConstraint("chunk_index >= 0", name="chunk_index_non_negative"),
+        CheckConstraint(
+            "(embedding IS NULL) = (embedding_model IS NULL)",
+            name="embedding_matches_model",
+        ),
         Index(
             "uq_project_knowledge_document_chunk",
             "document_id",
@@ -57,6 +65,8 @@ class ProjectKnowledge(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     content_sha256: Mapped[str] = mapped_column(String(64))
     token_count: Mapped[int | None] = mapped_column(Integer)
     # NULL until embedded; a model change means re-embed rows whose model differs.
+    # Deferred: ordinary loads of chunks never pull the vector.
+    embedding: Mapped[list[float] | None] = mapped_column(VECTOR(), deferred=True)
     embedding_model: Mapped[str | None] = mapped_column(String(128))
     embedded_at: Mapped[datetime | None] = mapped_column()
     # Python attribute can't be "metadata" (reserved by SQLAlchemy declarative).

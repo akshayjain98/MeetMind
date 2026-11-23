@@ -12,7 +12,6 @@ from app.core.errors import AppError, ConflictError, NotFoundError
 from app.core.logging import get_logger
 from app.models import DocumentStatus, Project, ProjectDocument
 from app.rag.extraction import CONTENT_TYPES, detect_kind
-from app.rag.vector_store import VectorStore
 from app.rag.worker import IngestionWorker
 from app.repositories.document import DocumentRepository
 from app.storage.files import LocalFileStorage
@@ -44,14 +43,12 @@ class DocumentService:
         session: AsyncSession,
         documents: DocumentRepository,
         storage: LocalFileStorage,
-        vectors: VectorStore,
         worker: IngestionWorker,
         max_upload_bytes: int,
     ) -> None:
         self._session = session
         self._documents = documents
         self._storage = storage
-        self._vectors = vectors
         self._worker = worker
         self._max_bytes = max_upload_bytes
 
@@ -114,9 +111,8 @@ class DocumentService:
 
     async def delete(self, document: ProjectDocument) -> None:
         stored_path, document_id = document.stored_path, document.id
-        await self._documents.delete(document)  # cascades to its knowledge chunks
+        await self._documents.delete(document)  # cascades to its chunks and their vectors
         await self._session.commit()
-        await self._vectors.delete_document(document_id)
         self._storage.delete(stored_path)
         logger.info("document_deleted", document_id=str(document_id))
 

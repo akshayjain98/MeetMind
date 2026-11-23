@@ -12,7 +12,6 @@ from app.models import DocumentStatus, Project, ProjectDocument, ProjectKnowledg
 from app.providers.embeddings.hashing import HashingEmbeddingProvider
 from app.rag.extraction import CONTENT_TYPES, DocumentKind
 from app.rag.indexer import ChunkingConfig, KnowledgeIndexer
-from app.rag.vector_store import ChromaVectorStore, create_chroma_client
 from app.rag.worker import IngestionWorker
 from app.storage.files import LocalFileStorage
 
@@ -54,10 +53,9 @@ async def test_recovery_finishes_interrupted_work(
         await session.commit()
 
     embedder = HashingEmbeddingProvider(64)
-    vectors = ChromaVectorStore(create_chroma_client(tmp_path / "chroma"), embedder.model_id)
     worker = IngestionWorker(
         factory,
-        lambda s: KnowledgeIndexer(s, embedder, vectors, storage, ChunkingConfig(300, 50)),
+        lambda s: KnowledgeIndexer(s, embedder, storage, ChunkingConfig(300, 50)),
     )
     worker.start()
     try:
