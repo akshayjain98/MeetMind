@@ -180,6 +180,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/meetings/{meeting_id}/transcript": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Transcript
+         * @description Final transcript segments, in time order (both sources interleaved).
+         */
+        get: operations["get_transcript_api_v1_meetings__meeting_id__transcript_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/profile": {
         parameters: {
             query?: never;
@@ -334,6 +354,11 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AudioSource
+         * @enum {string}
+         */
+        AudioSource: "microphone" | "tab";
         /** AuthStatus */
         AuthStatus: {
             /**
@@ -812,6 +837,34 @@ export interface components {
             /** Years */
             years?: number | null;
         };
+        /**
+         * SpeakerRole
+         * @enum {string}
+         */
+        SpeakerRole: "user" | "interviewer" | "unknown";
+        /** TranscriptSegmentRead */
+        TranscriptSegmentRead: {
+            /** End Ms */
+            end_ms: number;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Language */
+            language: string | null;
+            /** Sequence */
+            sequence: number;
+            source: components["schemas"]["AudioSource"];
+            speaker_role: components["schemas"]["SpeakerRole"];
+            /**
+             * Start Ms
+             * @description Offset from the start of capture
+             */
+            start_ms: number;
+            /** Text */
+            text: string;
+        };
         /** WebSocketTicket */
         WebSocketTicket: {
             /** Expires In Seconds */
@@ -1178,6 +1231,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MeetingRead"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_transcript_api_v1_meetings__meeting_id__transcript_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                meeting_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TranscriptSegmentRead"][];
                 };
             };
             /** @description Not authenticated */

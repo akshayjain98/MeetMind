@@ -1,6 +1,14 @@
 {
   "components": {
     "schemas": {
+      "AudioSource": {
+        "enum": [
+          "microphone",
+          "tab"
+        ],
+        "title": "AudioSource",
+        "type": "string"
+      },
       "AuthStatus": {
         "properties": {
           "registered": {
@@ -1359,6 +1367,70 @@
         "title": "Skill",
         "type": "object"
       },
+      "SpeakerRole": {
+        "enum": [
+          "user",
+          "interviewer",
+          "unknown"
+        ],
+        "title": "SpeakerRole",
+        "type": "string"
+      },
+      "TranscriptSegmentRead": {
+        "properties": {
+          "end_ms": {
+            "title": "End Ms",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "source": {
+            "$ref": "#/components/schemas/AudioSource"
+          },
+          "speaker_role": {
+            "$ref": "#/components/schemas/SpeakerRole"
+          },
+          "start_ms": {
+            "description": "Offset from the start of capture",
+            "title": "Start Ms",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "sequence",
+          "source",
+          "speaker_role",
+          "start_ms",
+          "end_ms",
+          "text",
+          "language"
+        ],
+        "title": "TranscriptSegmentRead",
+        "type": "object"
+      },
       "WebSocketTicket": {
         "properties": {
           "expires_in_seconds": {
@@ -1819,6 +1891,74 @@
           }
         },
         "summary": "End Meeting",
+        "tags": [
+          "meetings"
+        ]
+      }
+    },
+    "/api/v1/meetings/{meeting_id}/transcript": {
+      "get": {
+        "description": "Final transcript segments, in time order (both sources interleaved).",
+        "operationId": "get_transcript_api_v1_meetings__meeting_id__transcript_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "meeting_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Meeting Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TranscriptSegmentRead"
+                  },
+                  "title": "Response Get Transcript Api V1 Meetings  Meeting Id  Transcript Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation error"
+          }
+        },
+        "summary": "Get Transcript",
         "tags": [
           "meetings"
         ]

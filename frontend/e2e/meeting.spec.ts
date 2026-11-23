@@ -45,6 +45,13 @@ test("capture mic + tab audio, stream to the server, survive navigation, end", a
       .toBeGreaterThan(-60);
   });
 
+  await test.step("speech is transcribed live with speaker labels", async () => {
+    const log = page.getByRole("log", { name: "Live transcript" });
+    // The fake mic plays 1.5 s bursts; the fake STT describes each utterance.
+    await expect(log.getByText(/\[speech \d\.\ds\]/).first()).toBeVisible({ timeout: 15_000 });
+    await expect(log.getByText("You").first()).toBeVisible();
+  });
+
   await test.step("capture keeps running while on another screen", async () => {
     const before = await serverSeconds(mic);
     await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Profile" }).click();
@@ -64,6 +71,13 @@ test("capture mic + tab audio, stream to the server, survive navigation, end", a
       settings: { sources: string[] };
     }[];
     expect(meetings[0]).toMatchObject({ status: "ended", title: "E2E round", settings: { sources: ["tab", "microphone"] } });
+    const meetingId = ((await (await page.request.get(`/api/v1/projects/${projectId}/meetings`)).json()) as { id: string }[])[0]!.id;
+    const transcript = (await (await page.request.get(`/api/v1/meetings/${meetingId}/transcript`)).json()) as {
+      speaker_role: string;
+      text: string;
+    }[];
+    expect(transcript.length).toBeGreaterThan(0);
+    expect(transcript.some((s) => s.speaker_role === "user" && /^\[speech/.test(s.text))).toBe(true);
   });
 });
 

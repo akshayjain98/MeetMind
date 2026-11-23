@@ -1,12 +1,14 @@
 import { type ApiClient, type Schemas, getApiClient, unwrap } from "@/lib/api/client";
 
 export type MeetingRead = Schemas["MeetingRead"];
+export type TranscriptSegment = Schemas["TranscriptSegmentRead"];
 
 export interface MeetingsApi {
   create(projectId: string, title: string | null): Promise<MeetingRead>;
   end(meetingId: string): Promise<MeetingRead>;
   /** Single-use ticket for the meeting WebSocket (valid ~30 s). */
   wsTicket(): Promise<string>;
+  transcript(meetingId: string): Promise<TranscriptSegment[]>;
 }
 
 export function createMeetingsApi(client: ApiClient = getApiClient()): MeetingsApi {
@@ -20,6 +22,10 @@ export function createMeetingsApi(client: ApiClient = getApiClient()): MeetingsA
       ),
     end: (meetingId) =>
       unwrap(client.POST("/api/v1/meetings/{meeting_id}/end", { params: { path: { meeting_id: meetingId } } })),
+    transcript: (meetingId) =>
+      unwrap(
+        client.GET("/api/v1/meetings/{meeting_id}/transcript", { params: { path: { meeting_id: meetingId } } }),
+      ),
     async wsTicket() {
       return (await unwrap(client.POST("/api/v1/auth/ws-ticket"))).ticket;
     },

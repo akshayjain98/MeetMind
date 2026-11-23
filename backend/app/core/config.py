@@ -50,6 +50,15 @@ class Settings(BaseSettings):
     embedding_dimensions: int = Field(default=768, ge=64, le=3072)
     gemini_api_key: SecretStr | None = None
 
+    # --- Speech-to-text ---
+    # "gemini": utterance transcription with a Gemini model. "fake": deterministic placeholder
+    # text, for tests/e2e and keyless local runs.
+    stt_provider: Literal["gemini", "fake"] = "gemini"
+    stt_model: str = "gemini-3.5-flash"
+    stt_partials: bool = True  # re-transcribe in-progress speech every ~2 s for live partials
+    stt_silence_ms: int = Field(default=700, ge=200, le=3_000)  # pause that ends an utterance
+    stt_max_utterance_ms: int = Field(default=15_000, ge=3_000, le=60_000)
+
     # --- Sessions & auth ---
     # Signing key for session cookies. If unset, a random key is generated once and persisted
     # to ``<data_dir>/.secret_key`` (mode 0600) so sessions survive restarts.

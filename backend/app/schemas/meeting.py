@@ -4,7 +4,7 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from app.models import MeetingStatus
+from app.models import AudioSource, MeetingStatus, SpeakerRole
 
 
 class MeetingCreate(BaseModel):
@@ -25,3 +25,16 @@ class MeetingRead(BaseModel):
     settings: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime
     updated_at: datetime
+
+
+class TranscriptSegmentRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    sequence: int
+    source: AudioSource
+    speaker_role: SpeakerRole
+    start_ms: int = Field(description="Offset from the start of capture")
+    end_ms: int
+    text: str
+    language: str | None

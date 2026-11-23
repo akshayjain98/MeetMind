@@ -93,6 +93,7 @@ export function makeRig(overrides: { devices?: Partial<MediaDevicesLike> } = {})
     }),
     end: vi.fn(async () => ({ ...MEETING, status: "ended" as const })),
     wsTicket: vi.fn(async () => `ticket-${sockets.length + 1}`),
+    transcript: vi.fn(async () => []),
   };
 
   const devices: MediaDevicesLike = {

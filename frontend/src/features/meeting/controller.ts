@@ -8,7 +8,8 @@ import { type MediaDevicesLike, CaptureError, captureMicrophone, captureTab } fr
 import { SILENCE_DBFS } from "./audio/dsp";
 import { type AudioSourceName, encodeAudioFrame } from "./audio/frame";
 import type { AudioPipeline, PipelineFactory } from "./audio/pipeline";
-import type { MeetingRead, MeetingsApi } from "./api";
+import type { MeetingRead, MeetingsApi, TranscriptSegment } from "./api";
+import { type TranscriptState, EMPTY_TRANSCRIPT, applyTranscriptEvent, mergeFinals } from "./transcript";
 
 // ------------------------------------------------------------------ protocol types
 
@@ -27,7 +28,18 @@ type ServerEvent =
   | { type: "audio_stats"; sources: Partial<Record<AudioSourceName, ServerSourceStats>> }
   | { type: "pong" }
   | { type: "error"; code: string; message: string }
-  | { type: "meeting_ended" };
+  | { type: "meeting_ended" }
+  | { type: "speech"; source: AudioSourceName; speaking: boolean; utterance_id: string }
+  | {
+      type: "transcript_partial";
+      utterance_id: string;
+      source: AudioSourceName;
+      speaker_role: TranscriptSegment["speaker_role"];
+      start_ms: number;
+      text: string;
+    }
+  | { type: "transcript_final"; utterance_id: string; segment: TranscriptSegment }
+  | { type: "transcript_discard"; utterance_id: string };
 
 /** The subset of WebSocket the controller uses (so tests can fake it). */
 export interface SocketLike {
@@ -74,6 +86,9 @@ export interface LiveMeetingSnapshot {
   error: string | null;
   startedAt: number | null; // epoch ms, for the elapsed timer
   droppedFrames: number;
+  transcript: TranscriptState;
+  /** Non-fatal problem (e.g. transcription failing) to show without stopping the meeting. */
+  warning: string | null;
 }
 
 export interface StartOptions {
@@ -115,6 +130,8 @@ export const INITIAL_SNAPSHOT: LiveMeetingSnapshot = {
   error: null,
   startedAt: null,
   droppedFrames: 0,
+  transcript: EMPTY_TRANSCRIPT,
+  warning: null,
 };
 
 export class LiveMeetingController {
@@ -321,7 +338,14 @@ export class LiveMeetingController {
         }
         break;
       case "error":
-        this.update({ error: message.message });
+        if (message.code === "transcription_failed") this.update({ warning: message.message });
+        else this.update({ error: message.message });
+        break;
+      case "speech":
+      case "transcript_partial":
+      case "transcript_final":
+      case "transcript_discard":
+        this.update({ transcript: applyTranscriptEvent(this.snapshot.transcript, message) });
         break;
       case "pong":
         break;
@@ -366,6 +390,7 @@ export class LiveMeetingController {
       this.connect(sources).then(
         () => {
           this.update({ phase: "live", error: null });
+          void this.refetchTranscript();
           // Tell the new connection about sources that aren't active.
           for (const s of sources) {
             const status = this.snapshot.sources[s].status;
@@ -379,6 +404,18 @@ export class LiveMeetingController {
         },
       );
     }, delay);
+  }
+
+  /** After a reconnect: pick up final segments that were produced while we were disconnected. */
+  private async refetchTranscript(): Promise<void> {
+    const meeting = this.snapshot.meeting;
+    if (!meeting) return;
+    try {
+      const segments = await this.deps.api.transcript(meeting.id);
+      this.update({ transcript: mergeFinals(this.snapshot.transcript, segments) });
+    } catch {
+      // Not critical: new segments keep arriving live.
+    }
   }
 
   // ------------------------------------------------------------------ audio

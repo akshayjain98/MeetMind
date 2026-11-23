@@ -49,6 +49,7 @@ def settings(migrated_database: str, tmp_path: Path) -> Settings:
         # Offline, deterministic embeddings, stored in the test database via pgvector.
         embedding_provider="hash",
         embedding_dimensions=256,
+        stt_provider="fake",
     )
 
 

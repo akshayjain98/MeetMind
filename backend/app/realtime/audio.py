@@ -4,7 +4,7 @@ import math
 import time
 import uuid
 from array import array
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -113,4 +113,7 @@ class AudioConsumer(Protocol):
     async def on_stop(self, *, ended: bool) -> None: ...
 
 
-AudioConsumerFactory = Callable[[uuid.UUID], list[AudioConsumer]]
+EmitFn = Callable[[dict[str, Any]], Awaitable[None]]
+"""Sends a JSON event to the meeting's client (no-op once the socket is closed)."""
+
+AudioConsumerFactory = Callable[[uuid.UUID, EmitFn], list[AudioConsumer]]

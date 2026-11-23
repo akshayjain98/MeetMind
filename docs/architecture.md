@@ -120,7 +120,8 @@ values, and 500s never leak exception text.
 | GET | `/api/v1/projects/{id}/meetings` | cookie + owner | list meetings, newest first |
 | GET | `/api/v1/meetings/{id}` | cookie + owner | one meeting |
 | POST | `/api/v1/meetings/{id}/end` | cookie + owner | end (idempotent; closes any live socket) |
-| WS | `/api/v1/ws/meetings/{id}?ticket=` | ticket + Origin | live audio (protocol below) |
+| GET | `/api/v1/meetings/{id}/transcript` | cookie + owner | final segments, time-ordered |
+| WS | `/api/v1/ws/meetings/{id}?ticket=` | ticket + Origin | live audio + transcript events (protocol below) |
 
 PUT means full replacement: the forms always send the whole object, which avoids PATCH merge
 rules for nested lists. Every JSONB field has a typed Pydantic sub-model (experience entry,
@@ -325,6 +326,13 @@ sequenceDiagram
   - `ready`, `audio_stats` (1 Hz, per source: frames, seconds, gaps, out-of-order, level dBFS,
     receiving).
   - `pong`, `error {code, message}`, and `meeting_ended`.
+  - Transcription (M7):
+    - `speech {source, speaker_role, speaking, utterance_id}` marks speech starting and stopping.
+    - `transcript_partial {utterance_id, source, speaker_role, start_ms, text}` is the in-progress
+      text.
+    - `transcript_final {utterance_id, segment}` delivers a persisted segment.
+    - `transcript_discard {utterance_id}` drops a partial (noise, nothing intelligible, or STT
+      failure).
 - **Limits:**
   - Per-source token bucket: 2× real time sustained, 4 s burst, then close 4429.
   - 30 s idle timeout (close 4408), and 4 KB control messages.
@@ -366,6 +374,45 @@ getUserMedia   (mic, you)          ─┴─► MediaStreamSource → AudioWorkl
   authenticated layout, above the routes. Capture keeps running when the user visits another
   screen, and a header indicator links back. `beforeunload` warns while live.
 
+### Transcription (M7: `backend/app/stt/`)
+
+```
+frames ─► UtteranceSegmenter (per source, energy VAD) ─► SpeechStarted / InterimReady / UtteranceEnded
+                                                        │                 │
+                                     partial (≤1 in flight, latest wins)  final queue (per source, ordered)
+                                                        ▼                 ▼
+                                                   Transcriber.transcribe(pcm, hints)
+                                                        ▼                 ▼
+                                             transcript_partial   persist TranscriptSegment → transcript_final
+```
+
+- **Segmentation.**
+  - A frame is speech if it's ≥ max(−50 dBFS, noise floor + 10 dB). The noise floor falls
+    instantly and rises at most 2 dB/s: constant hum is absorbed, and sustained speech can't
+    raise the floor to its own level.
+  - Utterances include 300 ms of pre-roll and end after 700 ms of silence (keeping a 200 ms
+    tail). They're force-split at 15 s with no gap.
+  - Blips under 300 ms of speech are discarded.
+  - Interim checkpoints come every 2 s.
+  - Muting or ending a source, or closing the connection, flushes the utterance in progress.
+- **Speaker** comes from the source: tab = interviewer, mic = user (decision D5).
+- **Timestamps:** `start_ms`/`end_ms` come from the frames' shared capture clock, so both sources
+  interleave correctly. `sequence` is per meeting, in persistence order, and continues across
+  reconnects; collisions after a takeover are retried.
+- **Concurrency:** each source has its own final worker, so a slow interviewer transcription
+  never delays yours. Finals stay in order within a source; across sources, ordering is by
+  `start_ms`.
+- **Hints:** the language comes from the profile's communication style. Vocabulary is the project
+  name, its technologies and the profile's skills (up to 60), so domain terms are spelled right.
+- **Failures:** a failed or empty final emits `transcript_discard`. Failures are reported as a
+  non-fatal `error {code: transcription_failed}`, at most every 30 s, and capture continues.
+- **Provider:** `Transcriber` protocol, with two implementations.
+  - `gemini` (default, `gemini-3.5-flash`): `generate_content` with inline WAV, temperature 0,
+    verbatim-only instructions and thinking disabled. If a model rejects that, the request is
+    retried once without it and the choice is remembered. Retries cover 408/429/5xx with a 20 s
+    timeout.
+  - `fake`: deterministic `[speech 1.7s]`, for tests and e2e.
+
 ### Question detection
 
 1. Only `tab` (interviewer) finals are considered; `microphone` speech is the user's.
@@ -392,7 +439,7 @@ getUserMedia   (mic, you)          ─┴─► MediaStreamSource → AudioWorkl
 |---|---|---|
 | LLM (detection + answers) | `LLMProvider.stream(...)`, `complete_json(...)` | Gemini API |
 | Embeddings | `EmbeddingProvider.embed_documents(texts)` / `embed_query(text)` | Gemini `gemini-embedding-001` @768 (✅ M5); `hash` for tests |
-| Speech-to-text | `STTProvider.open_stream(source) -> partial/final events` | **To be chosen in the transcription milestone.** Candidates: Deepgram streaming (low latency), Gemini Live API input transcription, local faster-whisper (fully local, higher latency) |
+| Speech-to-text | `Transcriber.transcribe(pcm, hints) -> Transcript` (per utterance; our VAD segments) | Gemini `gemini-3.5-flash` via `generate_content` (✅ M7); `fake` for tests |
 
 Model names are configuration, not code.
 

@@ -145,7 +145,7 @@ class MeetingSession:
             except AppError as exc:
                 raise ProtocolError(exc.message, CloseCode.MEETING_ENDED) from exc
         self._trackers = {s: SourceTracker(s, clock=self._clock) for s in start.sources}
-        self._consumers = self._consumer_factory(self._meeting_id)
+        self._consumers = self._consumer_factory(self._meeting_id, self._send)
         for consumer in self._consumers:
             await self._safely(consumer.on_start(self._meeting_id, list(start.sources)))
         await self._send(

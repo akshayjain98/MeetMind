@@ -4,10 +4,10 @@ from typing import Any
 from fastapi import APIRouter, WebSocket, status
 
 from app.api.deps import CurrentProfile, MeetingServiceDep, OwnedProject, WebSocketProfileId
-from app.models import Meeting
+from app.models import Meeting, TranscriptSegment
 from app.realtime.session import MeetingSession
 from app.schemas.common import ERROR_RESPONSES, ErrorResponse
-from app.schemas.meeting import MeetingCreate, MeetingRead
+from app.schemas.meeting import MeetingCreate, MeetingRead, TranscriptSegmentRead
 
 router = APIRouter(tags=["meetings"], responses=ERROR_RESPONSES)
 
@@ -48,6 +48,18 @@ async def end_meeting(
 ) -> Meeting:
     """End a meeting. Any live connection for it is told and closed."""
     return await service.end(await service.get_owned(meeting_id, profile.id))
+
+
+@router.get(
+    "/meetings/{meeting_id}/transcript",
+    response_model=list[TranscriptSegmentRead],
+    responses=_NOT_FOUND,
+)
+async def get_transcript(
+    meeting_id: uuid.UUID, profile: CurrentProfile, service: MeetingServiceDep
+) -> list[TranscriptSegment]:
+    """Final transcript segments, in time order (both sources interleaved)."""
+    return await service.transcript(await service.get_owned(meeting_id, profile.id))
 
 
 @router.websocket("/ws/meetings/{meeting_id}")

@@ -1,0 +1,269 @@
+"""Live transcription of a meeting's audio: an AudioConsumer for the meeting WebSocket."""
+
+import asyncio
+import time
+import uuid
+from collections.abc import Callable
+from typing import Any
+
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.core.logging import get_logger
+from app.models import AudioSource, Meeting, Project, SpeakerRole, TranscriptSegment, UserProfile
+from app.realtime.audio import EmitFn
+from app.realtime.protocol import AudioFrame, SourceState
+from app.stt.base import Transcriber, TranscriptionError, TranscriptionHints
+from app.stt.segmenter import (
+    InterimReady,
+    SegmenterConfig,
+    SegmentEvent,
+    SpeechStarted,
+    UtteranceEnded,
+    UtteranceSegmenter,
+)
+
+logger = get_logger(__name__)
+
+# Sources are kept separate end to end, which is what tells us who is speaking.
+SPEAKER = {AudioSource.TAB: SpeakerRole.INTERVIEWER, AudioSource.MICROPHONE: SpeakerRole.USER}
+MAX_VOCABULARY = 60
+
+
+def segment_payload(segment: TranscriptSegment) -> dict[str, Any]:
+    return {
+        "id": str(segment.id),
+        "sequence": segment.sequence,
+        "source": segment.source.value,
+        "speaker_role": segment.speaker_role.value,
+        "start_ms": segment.start_ms,
+        "end_ms": segment.end_ms,
+        "text": segment.text,
+        "language": segment.language,
+    }
+
+
+class TranscriptionConsumer:
+    DRAIN_TIMEOUT_S = 30.0
+    ERROR_REPORT_INTERVAL_S = 30.0
+
+    def __init__(
+        self,
+        meeting_id: uuid.UUID,
+        emit: EmitFn,
+        transcriber: Transcriber,
+        session_factory: async_sessionmaker[AsyncSession],
+        *,
+        segmenter_config: SegmenterConfig | None = None,
+        partials: bool = True,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._meeting_id = meeting_id
+        self._emit = emit
+        self._transcriber = transcriber
+        self._session_factory = session_factory
+        self._segmenter_config = segmenter_config or SegmenterConfig()
+        self._partials_enabled = partials
+        self._clock = clock
+        self._hints = TranscriptionHints()
+        self._next_sequence = 0
+        self._segmenters: dict[AudioSource, UtteranceSegmenter] = {}
+        self._queues: dict[AudioSource, asyncio.Queue[UtteranceEnded | None]] = {}
+        self._workers: dict[AudioSource, asyncio.Task[None]] = {}
+        self._partial_tasks: dict[AudioSource, asyncio.Task[None]] = {}
+        self._finalizing: set[str] = set()  # utterances whose final is queued: drop late partials
+        self._last_error_report = -1e9
+        self._log = logger.bind(meeting_id=str(meeting_id))
+
+    # ------------------------------------------------------------------ AudioConsumer
+
+    async def on_start(self, meeting_id: uuid.UUID, sources: list[AudioSource]) -> None:
+        self._hints = await self._load_hints()
+        self._next_sequence = await self._max_sequence() + 1
+        for source in sources:
+            self._segmenters[source] = UtteranceSegmenter(source, self._segmenter_config)
+            self._queues[source] = asyncio.Queue()
+            self._workers[source] = asyncio.create_task(
+                self._final_worker(source), name=f"stt-final-{source.value}"
+            )
+
+    async def on_audio(self, frame: AudioFrame) -> None:
+        segmenter = self._segmenters.get(frame.source)
+        if segmenter is not None:
+            for event in segmenter.push(frame):
+                await self._handle(frame.source, event)
+
+    async def on_source_state(self, source: AudioSource, state: SourceState) -> None:
+        segmenter = self._segmenters.get(source)
+        if segmenter is not None and state in ("muted", "ended"):
+            for event in segmenter.flush():
+                await self._handle(source, event)
+
+    async def on_stop(self, *, ended: bool) -> None:
+        """Finish what was said before the connection closed, then stop the workers."""
+        for source, segmenter in self._segmenters.items():
+            for event in segmenter.flush():
+                await self._handle(source, event)
+        for queue in self._queues.values():
+            queue.put_nowait(None)
+        for task in self._partial_tasks.values():
+            task.cancel()
+        workers = list(self._workers.values())
+        if workers:
+            _, pending = await asyncio.wait(workers, timeout=self.DRAIN_TIMEOUT_S)
+            for task in pending:
+                task.cancel()
+                self._log.warning("stt_drain_timeout")
+
+    # ------------------------------------------------------------------ events
+
+    async def _handle(self, source: AudioSource, event: SegmentEvent) -> None:
+        speaker = SPEAKER[source].value
+        if isinstance(event, SpeechStarted):
+            await self._emit(
+                {
+                    "type": "speech",
+                    "source": source.value,
+                    "speaker_role": speaker,
+                    "speaking": True,
+                    "utterance_id": event.utterance_id,
+                }
+            )
+        elif isinstance(event, InterimReady):
+            if self._partials_enabled and source not in self._partial_tasks:
+                self._partial_tasks[source] = asyncio.create_task(self._partial(source, event))
+        elif isinstance(event, UtteranceEnded):
+            await self._emit(
+                {
+                    "type": "speech",
+                    "source": source.value,
+                    "speaker_role": speaker,
+                    "speaking": False,
+                    "utterance_id": event.utterance_id,
+                }
+            )
+            self._finalizing.add(event.utterance_id)
+            if event.discarded:
+                await self._emit({"type": "transcript_discard", "utterance_id": event.utterance_id})
+            else:
+                self._queues[source].put_nowait(event)
+
+    async def _partial(self, source: AudioSource, event: InterimReady) -> None:
+        try:
+            transcript = await self._transcriber.transcribe(event.pcm, self._hints)
+            if transcript.text and event.utterance_id not in self._finalizing:
+                await self._emit(
+                    {
+                        "type": "transcript_partial",
+                        "utterance_id": event.utterance_id,
+                        "source": source.value,
+                        "speaker_role": SPEAKER[source].value,
+                        "start_ms": event.start_ms,
+                        "text": transcript.text,
+                    }
+                )
+        except TranscriptionError:
+            pass  # partials are best-effort; the final will report failures
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            self._log.exception("stt_partial_failed")
+        finally:
+            self._partial_tasks.pop(source, None)
+
+    async def _final_worker(self, source: AudioSource) -> None:
+        queue = self._queues[source]
+        while (event := await queue.get()) is not None:
+            try:
+                transcript = await self._transcriber.transcribe(event.pcm, self._hints)
+            except TranscriptionError as exc:
+                await self._report_error(str(exc))
+                await self._emit({"type": "transcript_discard", "utterance_id": event.utterance_id})
+                continue
+            except Exception:
+                self._log.exception("stt_final_failed")
+                await self._emit({"type": "transcript_discard", "utterance_id": event.utterance_id})
+                continue
+            if not transcript.text:
+                await self._emit({"type": "transcript_discard", "utterance_id": event.utterance_id})
+                continue
+            segment = await self._persist(source, event, transcript.text, transcript.language)
+            await self._emit(
+                {
+                    "type": "transcript_final",
+                    "utterance_id": event.utterance_id,
+                    "segment": segment_payload(segment),
+                }
+            )
+
+    # ------------------------------------------------------------------ persistence
+
+    async def _persist(
+        self, source: AudioSource, event: UtteranceEnded, text: str, language: str | None
+    ) -> TranscriptSegment:
+        for attempt in range(3):
+            segment = TranscriptSegment(
+                meeting_id=self._meeting_id,
+                source=source,
+                speaker_role=SPEAKER[source],
+                sequence=self._next_sequence,
+                start_ms=event.start_ms,
+                end_ms=max(event.end_ms, event.start_ms),
+                text=text,
+                language=language,
+            )
+            self._next_sequence += 1
+            async with self._session_factory() as db:
+                db.add(segment)
+                try:
+                    await db.commit()
+                    return segment
+                except IntegrityError:
+                    # Another connection for this meeting (takeover) wrote this sequence first.
+                    await db.rollback()
+                    self._next_sequence = await self._max_sequence() + 1
+                    if attempt == 2:
+                        raise
+        raise RuntimeError("unreachable")  # pragma: no cover
+
+    async def _max_sequence(self) -> int:
+        async with self._session_factory() as db:
+            value = await db.scalar(
+                select(func.max(TranscriptSegment.sequence)).where(
+                    TranscriptSegment.meeting_id == self._meeting_id
+                )
+            )
+        return -1 if value is None else int(value)
+
+    async def _load_hints(self) -> TranscriptionHints:
+        """Language and spelling hints from the profile and the meeting's project."""
+        async with self._session_factory() as db:
+            row = (
+                await db.execute(
+                    select(Project, UserProfile)
+                    .join(Meeting, Meeting.project_id == Project.id)
+                    .join(UserProfile, UserProfile.id == Project.profile_id)
+                    .where(Meeting.id == self._meeting_id)
+                )
+            ).first()
+        if row is None:
+            return TranscriptionHints()
+        project, profile = row
+        terms: list[str] = [project.name, *project.technologies]
+        terms += [s.get("name", "") for s in profile.technical_skills]
+        seen: set[str] = set()
+        vocabulary = []
+        for term in terms:
+            term = term.strip()
+            if term and len(term) <= 50 and term.casefold() not in seen:
+                seen.add(term.casefold())
+                vocabulary.append(term)
+        language = (profile.communication_style or {}).get("language") or None
+        return TranscriptionHints(language=language, vocabulary=vocabulary[:MAX_VOCABULARY])
+
+    async def _report_error(self, message: str) -> None:
+        now = self._clock()
+        if now - self._last_error_report >= self.ERROR_REPORT_INTERVAL_S:
+            self._last_error_report = now
+            await self._emit({"type": "error", "code": "transcription_failed", "message": message})

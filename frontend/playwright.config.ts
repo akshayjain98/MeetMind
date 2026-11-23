@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 
 import { defineConfig, devices } from "@playwright/test";
@@ -15,6 +16,44 @@ const E2E_DATABASE_URL =
   process.env.MEETMIND_E2E_DATABASE_URL ??
   "postgresql+asyncpg://meetmind:meetmind@127.0.0.1:5433/meetmind_e2e";
 const backendDir = path.resolve(__dirname, "../backend");
+
+/**
+ * Fake microphone input: 1.5 s tone bursts separated by 1.2 s of silence, looped by Chromium.
+ * The backend's voice-activity detection turns each burst into an utterance. Chromium's default
+ * fake beep is too short to count as speech.
+ */
+function writeSpeechBurstsWav(file: string): string {
+  const rate = 48_000;
+  const pattern = [
+    { ms: 1_200, on: false },
+    { ms: 1_500, on: true },
+  ];
+  const samples: number[] = [];
+  for (const { ms, on } of pattern) {
+    for (let i = 0; i < (rate * ms) / 1000; i++) {
+      samples.push(on ? Math.round(0.3 * 32767 * Math.sin((2 * Math.PI * 440 * i) / rate)) : 0);
+    }
+  }
+  const data = Buffer.alloc(samples.length * 2);
+  samples.forEach((v, i) => data.writeInt16LE(v, i * 2));
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0);
+  header.writeUInt32LE(36 + data.length, 4);
+  header.write("WAVEfmt ", 8);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20); // PCM
+  header.writeUInt16LE(1, 22); // mono
+  header.writeUInt32LE(rate, 24);
+  header.writeUInt32LE(rate * 2, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write("data", 36);
+  header.writeUInt32LE(data.length, 40);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, Buffer.concat([header, data]));
+  return file;
+}
+const FAKE_MIC_WAV = writeSpeechBurstsWav(path.resolve(__dirname, "test-results/.fixtures/speech-bursts.wav"));
 
 export default defineConfig({
   testDir: "./e2e",
@@ -38,6 +77,7 @@ export default defineConfig({
           args: [
             "--use-fake-ui-for-media-stream",
             "--use-fake-device-for-media-stream",
+            `--use-file-for-fake-audio-capture=${FAKE_MIC_WAV}`,
             "--auto-accept-this-tab-capture",
           ],
         },
@@ -64,6 +104,8 @@ export default defineConfig({
         // Offline deterministic embeddings, so e2e needs no API key.
         MEETMIND_EMBEDDING_PROVIDER: "hash",
         MEETMIND_EMBEDDING_DIMENSIONS: "256",
+        // Deterministic placeholder transcripts ("[speech 1.7s]"), so e2e needs no API key.
+        MEETMIND_STT_PROVIDER: "fake",
       },
     },
     {

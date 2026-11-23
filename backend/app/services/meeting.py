@@ -5,9 +5,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError, NotFoundError
 from app.core.logging import get_logger
-from app.models import AudioSource, Meeting, MeetingStatus, Project
+from app.models import AudioSource, Meeting, MeetingStatus, Project, TranscriptSegment
 from app.realtime.registry import SessionRegistry
-from app.repositories.meeting import MeetingRepository
+from app.repositories.meeting import MeetingRepository, transcript_for_meeting
 
 logger = get_logger(__name__)
 
@@ -69,3 +69,6 @@ class MeetingService:
             logger.info("meeting_ended", meeting_id=str(meeting.id))
         await self._registry.end(meeting.id)
         return meeting
+
+    async def transcript(self, meeting: Meeting) -> list[TranscriptSegment]:
+        return await transcript_for_meeting(self._session, meeting.id)

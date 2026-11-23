@@ -3,7 +3,7 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Meeting, Project
+from app.models import Meeting, Project, TranscriptSegment
 
 
 class MeetingRepository:
@@ -29,3 +29,14 @@ class MeetingRepository:
 
     def add(self, meeting: Meeting) -> None:
         self._session.add(meeting)
+
+
+async def transcript_for_meeting(
+    session: AsyncSession, meeting_id: uuid.UUID
+) -> list[TranscriptSegment]:
+    result = await session.scalars(
+        select(TranscriptSegment)
+        .where(TranscriptSegment.meeting_id == meeting_id)
+        .order_by(TranscriptSegment.start_ms, TranscriptSegment.sequence)
+    )
+    return list(result)

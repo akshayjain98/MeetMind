@@ -219,3 +219,46 @@ describe("LiveMeetingController stop", () => {
     expect(t.latest().phase).toBe("ended");
   });
 });
+
+describe("LiveMeetingController transcript", () => {
+  const final = (id: string, start: number, text: string) => ({
+    id,
+    sequence: 0,
+    source: "tab" as const,
+    speaker_role: "interviewer" as const,
+    start_ms: start,
+    end_ms: start + 500,
+    text,
+    language: "en",
+  });
+
+  it("applies live transcript events", async () => {
+    const t = setup();
+    const socket = await startLive(t);
+    socket.serverSend({ type: "speech", source: "tab", speaking: true, utterance_id: "tab-1" });
+    socket.serverSend({ type: "transcript_partial", utterance_id: "tab-1", source: "tab", speaker_role: "interviewer", start_ms: 0, text: "Tell me" });
+    expect(t.latest().transcript.partials["tab-1"]?.text).toBe("Tell me");
+    socket.serverSend({ type: "transcript_final", utterance_id: "tab-1", segment: final("s0", 0, "Tell me about it.") });
+    expect(t.latest().transcript.finals.map((s) => s.text)).toEqual(["Tell me about it."]);
+    expect(t.latest().transcript.partials).toEqual({});
+  });
+
+  it("shows transcription failures as a warning, not a fatal error", async () => {
+    const t = setup();
+    const socket = await startLive(t);
+    socket.serverSend({ type: "error", code: "transcription_failed", message: "Transcription failed (HTTP 503)." });
+    expect(t.latest()).toMatchObject({ phase: "live", error: null, warning: "Transcription failed (HTTP 503)." });
+  });
+
+  it("refetches the transcript after reconnecting", async () => {
+    vi.useFakeTimers();
+    const t = setup();
+    vi.mocked(t.api.transcript).mockResolvedValue([final("s0", 0, "Said while offline")]);
+    (await startLive(t)).serverClose(1006);
+    await vi.advanceTimersByTimeAsync(500);
+    t.sockets[1]!.open();
+    t.sockets[1]!.serverSend({ type: "ready" });
+    await vi.waitFor(() => expect(t.latest().transcript.finals.map((s) => s.text)).toEqual(["Said while offline"]));
+    expect(t.api.transcript).toHaveBeenCalledWith("m1");
+  });
+});

@@ -42,10 +42,8 @@ class RecordingConsumer:
 
 
 @pytest.fixture
-def consumer(app: FastAPI) -> RecordingConsumer:
-    recorder = RecordingConsumer()
-    app.state.audio_consumer_factory = lambda meeting_id: [recorder]
-    return recorder
+def consumer() -> RecordingConsumer:
+    return RecordingConsumer()
 
 
 @pytest.fixture(autouse=True)
@@ -56,6 +54,8 @@ def fast_timers(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def http(app: FastAPI, consumer: RecordingConsumer) -> Iterator[TestClient]:
     with TestClient(app, base_url=BASE_URL) as client:
+        # After startup: the lifespan installs the real (transcription) consumer factory.
+        app.state.audio_consumer_factory = lambda meeting_id, emit: [consumer]
         assert client.post("/api/v1/auth/register", json=REGISTRATION).status_code == 201
         yield client
 

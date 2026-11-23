@@ -1,6 +1,6 @@
 "use client";
 
-import { CircleStopIcon, MessageSquareQuoteIcon, ScrollTextIcon } from "lucide-react";
+import { CircleStopIcon, MessageSquareQuoteIcon } from "lucide-react";
 
 import { PageHeader } from "@/components/common/load-states";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -12,6 +12,7 @@ import { useLiveMeeting } from "../store";
 import { Elapsed } from "./elapsed";
 import { MeetingSetup } from "./meeting-setup";
 import { SourceCard } from "./source-card";
+import { TranscriptPanel } from "./transcript-panel";
 
 export function MeetingScreen() {
   const snapshot = useLiveMeeting((s) => s.snapshot);
@@ -77,6 +78,11 @@ export function MeetingScreen() {
           <AlertDescription>{snapshot.error}</AlertDescription>
         </Alert>
       )}
+      {snapshot.warning && (
+        <Alert>
+          <AlertDescription>{snapshot.warning}</AlertDescription>
+        </Alert>
+      )}
 
       {/* Answers get the most space; the transcript and sources sit alongside. */}
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
@@ -100,16 +106,7 @@ export function MeetingScreen() {
               onRestart={() => void restartSource("microphone")}
             />
           </div>
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <ScrollTextIcon className="size-4" aria-hidden /> Transcript
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="text-muted-foreground text-sm">
-              The live transcript will stream here (Milestone 7).
-            </CardContent>
-          </Card>
+          <TranscriptPanel transcript={snapshot.transcript} />
         </div>
       </div>
     </div>

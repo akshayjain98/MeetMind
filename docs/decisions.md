@@ -213,6 +213,34 @@ Chromium's fake media flags (`--use-fake-device-for-media-stream`, `--auto-accep
 run the real getUserMedia/getDisplayMedia → AudioWorklet → resampler → WebSocket → backend path in
 CI, asserting server-confirmed audio and a moving level meter.
 
+### D44. Gemini STT: our VAD + one `generate_content` call per utterance, not the Live API
+The user chose Gemini for STT. Two Gemini options were considered:
+- **The Live API.** Per the SDK, the Gemini API's live model (`gemini-3.1-flash-live-preview`) is
+  conversational and audio-only. It would generate, and bill, spoken replies to the interviewer
+  that we'd discard, and its sessions expire and need resumption.
+- **Per-utterance transcription (chosen).** It has no side effects, uses the stable API and is
+  easy to test. Our segmentation also gives exact timestamps and clean turn boundaries, which
+  question detection (M8) needs anyway.
+
+Trade-off: finals arrive after the 700 ms pause plus about one request of latency, and partials
+cost extra requests. Partials can be disabled with `MEETMIND_STT_PARTIALS=false`. The experimental
+streaming "interactions" API and the dedicated `gemini-3.5-transcribe` model exist in google-genai
+3.6, but I couldn't verify them without a key. The `Transcriber` interface lets either, or another
+vendor, replace this later.
+
+### D45. Energy VAD with an asymmetric noise floor
+No ML VAD dependency (no torch or onnx models in the request path). The floor falls instantly and
+rises slowly (2 dB/s), which absorbs constant hum while sustained speech can't raise the floor to
+its own level. A percentile floor was tried first and failed exactly that second case in tests.
+
+### D46. Per-source final workers
+Ordering is guaranteed within a source; across sources, the timeline is `start_ms`. This keeps
+one slow request from delaying the other speaker's transcript.
+
+### D47. Transcription errors are non-fatal
+An STT outage shouldn't stop capture or end the meeting. Audio keeps streaming, failed utterances
+are discarded, and the user sees a throttled warning.
+
 ### Known gaps (deliberately deferred)
 - No login rate limiting / lockout. Low risk on loopback; revisit if exposure changes.
 - No OCR: scanned PDFs fail with "No text could be extracted".
@@ -220,6 +248,11 @@ CI, asserting server-confirmed audio and a moving level meter.
 - Tab audio capture needs Chromium (Chrome/Edge). Firefox and Safari can't share tab audio, so
   only the mic works there.
 - Meetings left `live` by a crashed browser stay live until ended manually.
+- Real Gemini transcription hasn't been exercised live yet (no API key during development).
+  The request shape is unit-tested against a fake client, and the default model is configurable
+  (`MEETMIND_STT_MODEL`).
+- Utterances that fail transcription are dropped, not retried later.
+- Without headphones, the mic picks up the interviewer too, which produces duplicate "You" lines.
 - If a project is deleted while one of its documents is mid-indexing, a few vectors may be
   written after the cleanup. They're unreachable, because retrieval re-checks Postgres, but they
   take space until the next model change prunes the collection.

@@ -32,6 +32,9 @@ from app.rag.indexer import ChunkingConfig, KnowledgeIndexer
 from app.rag.worker import IngestionWorker
 from app.realtime.registry import SessionRegistry
 from app.storage.files import LocalFileStorage
+from app.stt.consumer import TranscriptionConsumer
+from app.stt.factory import build_transcriber
+from app.stt.segmenter import SegmenterConfig
 
 logger = get_logger(__name__)
 
@@ -51,6 +54,22 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         session_factory,
         lambda session: KnowledgeIndexer(session, embedder, storage, chunking),
     )
+    transcriber = build_transcriber(settings)
+    segmenter_config = SegmenterConfig(
+        silence_ms=settings.stt_silence_ms, max_utterance_ms=settings.stt_max_utterance_ms
+    )
+    app.state.transcriber = transcriber
+    # Live audio consumers, created per meeting connection.
+    app.state.audio_consumer_factory = lambda meeting_id, emit: [
+        TranscriptionConsumer(
+            meeting_id,
+            emit,
+            transcriber,
+            session_factory,
+            segmenter_config=segmenter_config,
+            partials=settings.stt_partials,
+        )
+    ]
     app.state.embedder = embedder
     app.state.ingestion_worker = worker
 
@@ -87,8 +106,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.ws_tickets = WebSocketTicketStore(settings.ws_ticket_ttl_seconds)
     app.state.file_storage = LocalFileStorage(settings.data_dir)
     app.state.session_registry = SessionRegistry()
-    # Live audio consumers per meeting. None yet: speech-to-text plugs in here in Milestone 7.
-    app.state.audio_consumer_factory = lambda meeting_id: []
 
     register_error_handlers(app)
 
