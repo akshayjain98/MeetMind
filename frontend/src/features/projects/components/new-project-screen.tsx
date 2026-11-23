@@ -23,7 +23,10 @@ export function NewProjectScreen({ api: injected }: { api?: ProjectsApi }) {
 
   return (
     <div className="grid gap-6">
-      <PageHeader title="New project" />
+      <PageHeader
+        title="New project"
+        description="You can upload documents once the project is created."
+      />
       <ProjectForm mode="create" initial={EMPTY_PROJECT} onSave={create} />
     </div>
   );

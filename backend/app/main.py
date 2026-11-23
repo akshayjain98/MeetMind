@@ -3,6 +3,7 @@
 uv run uvicorn --factory app.main:create_app --host 127.0.0.1 --port 8000
 """
 
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -26,6 +27,11 @@ from app.core.security import (
     resolve_secret_key,
 )
 from app.db.session import create_engine, create_session_factory
+from app.providers.embeddings import build_embedding_provider
+from app.rag.indexer import ChunkingConfig, KnowledgeIndexer
+from app.rag.vector_store import ChromaVectorStore, create_chroma_client
+from app.rag.worker import IngestionWorker
+from app.storage.files import LocalFileStorage
 
 logger = get_logger(__name__)
 
@@ -34,12 +40,30 @@ logger = get_logger(__name__)
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings: Settings = app.state.settings
     engine = create_engine(settings.database_url, echo=settings.database_echo)
+    session_factory = create_session_factory(engine)
     app.state.engine = engine
-    app.state.session_factory = create_session_factory(engine)
-    logger.info("startup", environment=settings.environment)
+    app.state.session_factory = session_factory
+
+    embedder = build_embedding_provider(settings)
+    vector_store = ChromaVectorStore(create_chroma_client(settings.chroma_dir), embedder.model_id)
+    vector_store.prune_other_collections()
+    storage: LocalFileStorage = app.state.file_storage
+    chunking = ChunkingConfig(size=settings.rag_chunk_size, overlap=settings.rag_chunk_overlap)
+    worker = IngestionWorker(
+        session_factory,
+        lambda session: KnowledgeIndexer(session, embedder, vector_store, storage, chunking),
+    )
+    app.state.embedder = embedder
+    app.state.vector_store = vector_store
+    app.state.ingestion_worker = worker
+
+    worker.start()
+    worker.enqueue_recovery()
+    logger.info("startup", environment=settings.environment, embedding_model=embedder.model_id)
     try:
         yield
     finally:
+        await worker.stop()
         await engine.dispose()
         logger.info("shutdown")
 
@@ -64,12 +88,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         resolve_secret_key(settings), settings.session_max_age_seconds
     )
     app.state.ws_tickets = WebSocketTicketStore(settings.ws_ticket_ttl_seconds)
+    app.state.file_storage = LocalFileStorage(settings.data_dir)
 
     register_error_handlers(app)
 
     # Starlette applies the last-added middleware outermost. Resulting order, outer → inner:
     # RequestContext → TrustedHost → CORS → OriginCheck → MaxBodySize → routes
-    app.add_middleware(MaxBodySizeMiddleware, max_bytes=settings.max_request_body_bytes)
+    upload_route = re.compile(r"/api/v1/projects/[^/]+/documents")
+    app.add_middleware(
+        MaxBodySizeMiddleware,
+        max_bytes=settings.max_request_body_bytes,
+        # Multipart framing adds a little on top of the file itself.
+        overrides=[("POST", upload_route, settings.max_upload_bytes + 64_000)],
+    )
     app.add_middleware(OriginCheckMiddleware, allowed_origins=settings.allowed_origins)
     app.add_middleware(
         CORSMiddleware,

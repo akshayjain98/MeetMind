@@ -24,3 +24,11 @@ export async function signIn(page: Page) {
   }
   await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
 }
+
+/** Delete every project of the signed-in user, so a test can start from the empty state. */
+export async function deleteAllProjects(page: Page) {
+  const response = await page.request.get("/api/v1/projects");
+  for (const project of (await response.json()) as { id: string }[]) {
+    expect((await page.request.delete(`/api/v1/projects/${project.id}`)).status()).toBe(204);
+  }
+}

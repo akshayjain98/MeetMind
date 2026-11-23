@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import ConflictError
 from app.core.logging import get_logger
 from app.models import Project
+from app.rag.hooks import KnowledgeHooks
 from app.repositories.project import ProjectRepository
 from app.schemas.project import ProjectCreate, ProjectUpdate
 
@@ -17,9 +18,12 @@ def _duplicate_name(name: str) -> ConflictError:
 
 
 class ProjectService:
-    def __init__(self, session: AsyncSession, projects: ProjectRepository) -> None:
+    def __init__(
+        self, session: AsyncSession, projects: ProjectRepository, knowledge: KnowledgeHooks
+    ) -> None:
         self._session = session
         self._projects = projects
+        self._knowledge = knowledge
 
     async def list(self, owner_id: uuid.UUID) -> list[Project]:
         return await self._projects.list_owned(owner_id)
@@ -32,6 +36,7 @@ class ProjectService:
         await self._commit(data.name)
         await self._session.refresh(project)
         logger.info("project_created", project_id=str(project.id))
+        self._knowledge.project_changed(project.id)
         return project
 
     async def update(self, project: Project, data: ProjectUpdate) -> Project:
@@ -42,14 +47,16 @@ class ProjectService:
         await self._commit(data.name)
         await self._session.refresh(project)
         logger.info("project_updated", project_id=str(project.id))
+        self._knowledge.project_changed(project.id)
         return project
 
     async def delete(self, project: Project) -> None:
-        # ON DELETE CASCADE removes documents, knowledge, meetings, transcripts and answers.
-        # (Uploaded files on disk get cleaned up once ingestion exists, in Milestone 5.)
+        # ON DELETE CASCADE removes documents, knowledge, meetings, transcripts and answers;
+        # the hook then clears vectors and uploaded files.
         project_id = project.id
         await self._projects.delete(project)
         await self._session.commit()
+        await self._knowledge.project_deleted(project_id)
         logger.info("project_deleted", project_id=str(project_id))
 
     async def _commit(self, name: str) -> None:

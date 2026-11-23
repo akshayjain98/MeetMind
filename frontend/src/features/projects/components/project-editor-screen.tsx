@@ -18,6 +18,8 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { DocumentsPanel } from "@/features/documents/components/documents-panel";
+import { KnowledgeSearchPanel } from "@/features/documents/components/knowledge-search-panel";
 import { useLoadOnce } from "@/hooks/use-load-once";
 
 import { type ProjectInput, type ProjectsApi, createProjectsApi } from "../api";
@@ -86,6 +88,8 @@ export function ProjectEditorScreen({ projectId, api: injected }: { projectId: s
         </AlertDialog>
       </PageHeader>
       <ProjectForm mode="edit" initial={toFormValues(state.data)} onSave={save} />
+      <DocumentsPanel projectId={projectId} />
+      <KnowledgeSearchPanel projectId={projectId} />
     </div>
   );
 }

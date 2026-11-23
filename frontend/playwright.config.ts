@@ -45,6 +45,9 @@ export default defineConfig({
         MEETMIND_SECRET_KEY: "e2e-only-secret-key-not-for-real-use-0123456789",
         MEETMIND_DATA_DIR: path.join(backendDir, "data-e2e"),
         MEETMIND_LOG_LEVEL: "WARNING",
+        // Offline deterministic embeddings, so e2e needs no API key.
+        MEETMIND_EMBEDDING_PROVIDER: "hash",
+        MEETMIND_EMBEDDING_DIMENSIONS: "256",
       },
     },
     {

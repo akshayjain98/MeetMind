@@ -117,17 +117,31 @@ class MaxBodySizeMiddleware:
     have no length header.
     """
 
-    def __init__(self, app: ASGIApp, max_bytes: int) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        max_bytes: int,
+        overrides: list[tuple[str, re.Pattern[str], int]] | None = None,
+    ) -> None:
+        """``overrides``: (method, path regex, limit), e.g. a larger limit for file uploads."""
         self.app = app
         self.max_bytes = max_bytes
+        self.overrides = overrides or []
+
+    def _limit_for(self, method: str, path: str) -> int:
+        for override_method, pattern, limit in self.overrides:
+            if method == override_method and pattern.fullmatch(path):
+                return limit
+        return self.max_bytes
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
 
+        max_bytes = self._limit_for(scope["method"], scope["path"])
         declared = Headers(scope=scope).get("content-length")
-        if declared is not None and declared.isdigit() and int(declared) > self.max_bytes:
+        if declared is not None and declared.isdigit() and int(declared) > max_bytes:
             await self._reject(scope, receive, send)
             return
 
@@ -139,7 +153,7 @@ class MaxBodySizeMiddleware:
             message = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
-                if received > self.max_bytes:
+                if received > max_bytes:
                     raise _BodyTooLarge
             return message
 

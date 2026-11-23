@@ -16,11 +16,19 @@ from app.core.config import Settings
 from app.core.errors import NotFoundError, UnauthenticatedError
 from app.core.security import PasswordHasher, SessionSigner, WebSocketTicketStore
 from app.models import Project, UserProfile
+from app.providers.embeddings import EmbeddingProvider
+from app.rag.hooks import RagKnowledgeHooks
+from app.rag.retriever import Retriever
+from app.rag.vector_store import VectorStore
+from app.rag.worker import IngestionWorker
+from app.repositories.document import DocumentRepository
 from app.repositories.profile import ProfileRepository
 from app.repositories.project import ProjectRepository
 from app.services.auth import AuthService
+from app.services.documents import DocumentService
 from app.services.profile import ProfileService
 from app.services.project import ProjectService
+from app.storage.files import LocalFileStorage
 
 # ------------------------------------------------------------ app-scoped singletons
 
@@ -45,7 +53,31 @@ def get_ws_ticket_store(request: Request) -> WebSocketTicketStore:
     return store
 
 
+def get_embedder(request: Request) -> EmbeddingProvider:
+    embedder: EmbeddingProvider = request.app.state.embedder
+    return embedder
+
+
+def get_vector_store(request: Request) -> VectorStore:
+    vectors: VectorStore = request.app.state.vector_store
+    return vectors
+
+
+def get_file_storage(request: Request) -> LocalFileStorage:
+    storage: LocalFileStorage = request.app.state.file_storage
+    return storage
+
+
+def get_ingestion_worker(request: Request) -> IngestionWorker:
+    worker: IngestionWorker = request.app.state.ingestion_worker
+    return worker
+
+
 SettingsDep = Annotated[Settings, Depends(get_settings)]
+EmbedderDep = Annotated[EmbeddingProvider, Depends(get_embedder)]
+VectorStoreDep = Annotated[VectorStore, Depends(get_vector_store)]
+StorageDep = Annotated[LocalFileStorage, Depends(get_file_storage)]
+WorkerDep = Annotated[IngestionWorker, Depends(get_ingestion_worker)]
 SignerDep = Annotated[SessionSigner, Depends(get_session_signer)]
 TicketStoreDep = Annotated[WebSocketTicketStore, Depends(get_ws_ticket_store)]
 
@@ -88,12 +120,41 @@ def get_profile_service(session: SessionDep) -> ProfileService:
     return ProfileService(session)
 
 
-def get_project_service(session: SessionDep, projects: ProjectRepoDep) -> ProjectService:
-    return ProjectService(session, projects)
+def get_project_service(
+    session: SessionDep,
+    projects: ProjectRepoDep,
+    worker: WorkerDep,
+    vectors: VectorStoreDep,
+    storage: StorageDep,
+) -> ProjectService:
+    return ProjectService(session, projects, RagKnowledgeHooks(worker, vectors, storage))
+
+
+def get_document_service(
+    session: SessionDep,
+    settings: SettingsDep,
+    worker: WorkerDep,
+    vectors: VectorStoreDep,
+    storage: StorageDep,
+) -> DocumentService:
+    return DocumentService(
+        session,
+        DocumentRepository(session),
+        storage,
+        vectors,
+        worker,
+        max_upload_bytes=settings.max_upload_bytes,
+    )
+
+
+def get_retriever(session: SessionDep, embedder: EmbedderDep, vectors: VectorStoreDep) -> Retriever:
+    return Retriever(session, embedder, vectors)
 
 
 ProfileServiceDep = Annotated[ProfileService, Depends(get_profile_service)]
 ProjectServiceDep = Annotated[ProjectService, Depends(get_project_service)]
+DocumentServiceDep = Annotated[DocumentService, Depends(get_document_service)]
+RetrieverDep = Annotated[Retriever, Depends(get_retriever)]
 
 # ------------------------------------------------------------ authentication
 

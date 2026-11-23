@@ -46,6 +46,9 @@ def settings(migrated_database: str, tmp_path: Path) -> Settings:
         allowed_hosts=["localhost", "testserver"],
         allowed_origins=[ALLOWED_ORIGIN],
         log_level="WARNING",
+        # Offline, deterministic embeddings; Chroma lives in the per-test tmp data dir.
+        embedding_provider="hash",
+        embedding_dimensions=256,
     )
 
 

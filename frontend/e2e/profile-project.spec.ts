@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { signIn, visibleLabel } from "./helpers";
+import { deleteAllProjects, signIn, visibleLabel } from "./helpers";
 
 test.beforeEach(async ({ page }) => {
   await signIn(page);
@@ -51,6 +51,7 @@ test("profile: edit, save, persist, and keep unsaved drafts across navigation", 
 });
 
 test("project: create, edit, list, delete", async ({ page }) => {
+  await deleteAllProjects(page); // other specs share this database
   const nav = page.getByRole("navigation", { name: "Main" });
   await nav.getByRole("link", { name: "Project" }).click();
   await expect(page.getByText("No project yet")).toBeVisible();

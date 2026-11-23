@@ -139,9 +139,48 @@ Forms load once, lists refetch on show, create forms reset after success, and ed
 by id (see architecture §3). These rules came from Next 16's Cache Components behavior, and the
 draft-survives-navigation rule is covered by e2e.
 
+### D31. In-process ingestion worker, not a task queue
+A single asyncio consumer started in the lifespan, with jobs de-duplicated while queued. Embedding
+calls are serialized, which is gentle on rate limits, and jobs on one project never race. That's
+enough for one local user; no Redis/Celery to run. Durability comes from Postgres state (document
+status, unembedded rows) plus a recovery job at startup, not from the queue itself. Recovery is
+itself a queued job, so a database that's down at boot doesn't crash startup.
+
+### D32. One Chroma collection per embedding model
+Vectors from different models or dimensions can't share an index. The collection name is a hash
+of `model_id` (e.g. `gemini:gemini-embedding-001@768`), and every row records its
+`embedding_model`. Changing the model means rows get re-embedded at startup and old collections
+are pruned. No migration step needed.
+
+### D33. `gemini-embedding-001` as the default
+google-genai 3.6 sends other Gemini embedding models (`-2`, `-3`) down a multimodal path that
+reinterprets a list of strings. `-001` is text-only, supports retrieval task types and
+`output_dimensionality`, and batches predictably. 768 dims, normalized client-side, since truncated
+vectors aren't unit length. Revisit when a newer text embedding model is confirmed. It's
+configuration only.
+
+### D34. `hash` embedding provider for tests and e2e
+Deterministic feature hashing (unigrams + bigrams), so the whole pipeline, including real Chroma,
+runs offline in CI with stable results. It's explicitly lexical, not semantic, and never the
+default.
+
+### D35. Project fields indexed alongside documents
+Interview questions are mostly about what the user typed into the project form. Indexing those
+fields means retrieval works even with zero uploads, and one search covers both. Incremental
+hashing keeps edits cheap.
+
+### D36. Next `proxyClientMaxBodySize` raised to 25 MB
+Next 16 buffers bodies when a proxy is active and silently truncates past 10 MB by default. Our
+matcher skips `/api`, but an e2e test uploads 12 MB through the real proxy and checks the size,
+so a future matcher change can't silently corrupt uploads.
+
 ### Known gaps (deliberately deferred)
 - No login rate limiting / lockout. Low risk on loopback; revisit if exposure changes.
-- Deleting a project doesn't remove uploaded files from disk yet, because there are none until
-  Milestone 5, which adds that cleanup.
+- No OCR: scanned PDFs fail with "No text could be extracted".
+- If a project is deleted while one of its documents is mid-indexing, a few vectors may be
+  written after the cleanup. They're unreachable, because retrieval re-checks Postgres, but they
+  take space until the next model change prunes the collection.
+- Real Gemini embeddings are covered by fake-client unit tests only. They need an API key for a
+  live check.
 - No Content-Security-Policy yet. Next's inline bootstrap scripts need a nonce setup, so it's worth
   doing once the page set stabilizes.

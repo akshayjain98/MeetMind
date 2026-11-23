@@ -18,6 +18,12 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   poweredByHeader: false,
+  experimental: {
+    // When proxy.ts is active Next buffers request bodies, by default only up to 10 MB, and
+    // silently truncates the rest. Uploads are capped at 20 MB by the backend; leave headroom
+    // for multipart framing. (Our proxy matcher skips /api, but this keeps that from mattering.)
+    proxyClientMaxBodySize: "25mb",
+  },
   turbopack: {
     rules: {
       "*.css": {

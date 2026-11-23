@@ -23,6 +23,11 @@ uv run uvicorn --factory app.main:create_app --host 127.0.0.1 --port 8000 --relo
 
 API docs: http://127.0.0.1:8000/docs
 
+To index documents with real embeddings, put a Gemini API key in `backend/.env`
+(`MEETMIND_GEMINI_API_KEY=...`). Without one, uploads fail with a clear message (Retry once the key
+is set). For keyless local experiments, `MEETMIND_EMBEDDING_PROVIDER=hash` gives offline lexical
+search.
+
 ## Frontend quickstart
 
 ```bash

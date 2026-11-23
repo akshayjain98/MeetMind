@@ -110,7 +110,13 @@ values, and 500s never leak exception text.
 | POST | `/api/v1/projects` | cookie | create (409 on duplicate name) |
 | GET | `/api/v1/projects/{id}` | cookie + owner | full project (404 if not yours) |
 | PUT | `/api/v1/projects/{id}` | cookie + owner | replace project fields |
-| DELETE | `/api/v1/projects/{id}` | cookie + owner | delete with cascade |
+| DELETE | `/api/v1/projects/{id}` | cookie + owner | delete with cascade (+ files, vectors) |
+| GET | `/api/v1/projects/{id}/documents` | cookie + owner | list documents with status |
+| POST | `/api/v1/projects/{id}/documents` | cookie + owner | multipart upload (201; 409/413/415/422) |
+| GET | `/api/v1/projects/{id}/documents/{doc}` | cookie + owner | one document |
+| POST | `/api/v1/projects/{id}/documents/{doc}/reprocess` | cookie + owner | re-run ingestion (202) |
+| DELETE | `/api/v1/projects/{id}/documents/{doc}` | cookie + owner | delete file, chunks, vectors |
+| POST | `/api/v1/projects/{id}/search` | cookie + owner | semantic search `{query, k}` |
 
 PUT means full replacement: the forms always send the whole object, which avoids PATCH merge
 rules for nested lists. Every JSONB field has a typed Pydantic sub-model (experience entry,
@@ -142,6 +148,8 @@ frontend/src/
   features/auth/           AuthApi (interface + HTTP impl), AuthForm, AuthGate, LoginScreen
   features/profile|projects/  api.ts (interface + HTTP impl), form-model.ts (API ⇄ form mapping),
                            components (screen + react-hook-form form)
+  features/documents/      DocumentsPanel (upload, status polling, retry, delete),
+                           KnowledgeSearchPanel ("Test retrieval" on the project editor)
   components/forms/        FormField, FormSection, SaveBar, TagInput, server-error mapping
   hooks/                   useLoadOnce, useUnsavedChangesWarning
   lib/api/                 schema.d.ts (generated), typed client, ApiError normalization
@@ -221,6 +229,54 @@ erDiagram
 Conventions: UUID PKs (`gen_random_uuid()` server default), `timestamptz`, deterministic constraint
 names, enums stored as `VARCHAR + CHECK`, every ownership FK `ON DELETE CASCADE`.
 
+## 4a. Knowledge & retrieval (RAG)
+
+```mermaid
+flowchart LR
+  U[Upload] --> V["Validate<br/>extension + magic bytes<br/>size cap, sha256 dedupe"]
+  V --> S["Store<br/>uploads/&lt;project&gt;/&lt;uuid&gt;.ext (0600)"]
+  S --> Q[(Worker queue)]
+  P[Project create/update] --> Q
+  Q --> X["Extract<br/>PDF pages · DOCX headings/tables<br/>Markdown headings · UTF-8 text"]
+  X --> C["Chunk<br/>~1200 chars, 200 overlap<br/>paragraph → sentence → word"]
+  C --> K[(project_knowledge rows)]
+  K --> E[Embed<br/>Gemini, batches of 64]
+  E --> CH[(Chroma collection<br/>per embedding model)]
+  QRY[Question] --> EQ[Embed query] --> CH
+  CH -->|ids + scores| R["Re-read rows from Postgres<br/>filtered by project_id + model"]
+```
+
+- **Ingestion is asynchronous.** Upload returns 201 with `status=uploaded`. A single in-process
+  worker extracts, chunks, embeds and indexes, moving the document to `ready` or to `failed` with a
+  user-safe reason. The UI polls while anything is pending.
+- **Upload safety.**
+  - The type is decided by extension plus content check; the client Content-Type is ignored.
+  - Streaming size cap (20 MB), enforced both by middleware (per-route limit) and while staging.
+  - DOCX zip-bomb guard (entry count, total uncompressed size).
+  - PDF page cap, an extracted-text cap, and rejection of encrypted PDFs.
+  - Server-generated file names: the client filename is sanitized and used for display only.
+  - Staging and the final move are atomic, with nothing left behind on rejection.
+- **Project fields are knowledge too.** Facts (role, country, technologies), overview,
+  contribution, architecture, implementation details, features and challenges are rendered into
+  sections and chunked (`source_type=project_field`, `source_ref=<field>`). Sync is incremental:
+  unchanged chunks (same hash and model) keep their vectors, and only edits are re-embedded.
+- **Embeddings carry context; storage doesn't.** The embedded text is
+  `"Document: design.pdf — page 3\n\n<chunk>"`, while the stored chunk is the plain text that
+  answer generation will quote.
+- **Retrieval** embeds the query (task type `RETRIEVAL_QUERY`) and over-fetches 2k hits from
+  Chroma, filtered by `project_id`. It then re-reads the hits from Postgres filtered by
+  `project_id` and the current model, keeping vector rank. Stale or foreign vectors are dropped,
+  so the derived index can't leak or resurrect data.
+- **Recovery.** At startup a queued job re-enqueues documents stuck in uploaded/processing,
+  re-syncs project fields, and embeds rows with no vector for the current model. That covers
+  crashes, a missing API key, and an embedding-model change. Collections from old models are pruned.
+- **Cleanup.** Deleting a document removes its file, chunks (cascade) and vectors. Deleting a
+  project removes its upload directory and its vectors.
+- **Providers.** `EmbeddingProvider` protocol: `gemini` (default, `gemini-embedding-001`, 768
+  dims, normalized, retry with backoff on 408/429/5xx) or `hash` (deterministic, offline, lexical;
+  used by tests and e2e). ChromaDB runs with telemetry disabled and never loads its own embedding
+  model.
+
 ## 5. Live meeting pipeline
 
 ```mermaid
@@ -284,7 +340,7 @@ sequenceDiagram
 | Concern | Interface | Default |
 |---|---|---|
 | LLM (detection + answers) | `LLMProvider.stream(...)`, `complete_json(...)` | Gemini API |
-| Embeddings | `EmbeddingProvider.embed(texts)` | Gemini embeddings |
+| Embeddings | `EmbeddingProvider.embed_documents(texts)` / `embed_query(text)` | Gemini `gemini-embedding-001` @768 (✅ M5); `hash` for tests |
 | Speech-to-text | `STTProvider.open_stream(source) -> partial/final events` | **To be chosen in the transcription milestone.** Candidates: Deepgram streaming (low latency), Gemini Live API input transcription, local faster-whisper (fully local, higher latency) |
 
 Model names are configuration, not code.
@@ -322,8 +378,8 @@ Structured JSON logs with `request_id` and `meeting_id` context. Answer latency 
 | 1 | Architecture & database design | ✅ done |
 | 2 | Backend foundation (app factory, DI, logging, errors, auth, health) | ✅ done |
 | 3 | Frontend foundation (Next.js, Tailwind, shadcn/ui, Zustand, API client) | ✅ done |
-| 4 | Profile & project management (REST + screens) | ✅ done — awaiting review |
-| 5 | RAG (upload, extraction, chunking, embeddings, Chroma, retrieval) | |
+| 4 | Profile & project management (REST + screens) | ✅ done |
+| 5 | RAG (upload, extraction, chunking, embeddings, Chroma, retrieval) | ✅ done — awaiting review |
 | 6 | Audio capture & binary WS streaming | |
 | 7 | Transcription (partial/final, timestamps, sources) | |
 | 8 | Question detection & streamed answer generation | |

@@ -36,6 +36,20 @@ class Settings(BaseSettings):
     # Cap on request bodies (bytes). JSON payloads are small; file uploads (M5) get their own limit.
     max_request_body_bytes: int = Field(default=1_000_000, gt=0)
 
+    # --- Documents & RAG ---
+    max_upload_bytes: int = Field(default=20_000_000, gt=0)
+    rag_chunk_size: int = Field(default=1_200, ge=200, le=8_000)  # characters
+    rag_chunk_overlap: int = Field(default=200, ge=0, le=2_000)
+    rag_top_k: int = Field(default=6, ge=1, le=20)
+
+    # --- Embeddings ---
+    # "gemini" for real use. "hash" is a deterministic, offline, lexical-only embedder for tests and
+    # keyless local dev. It is NOT semantic.
+    embedding_provider: Literal["gemini", "hash"] = "gemini"
+    embedding_model: str = "gemini-embedding-001"
+    embedding_dimensions: int = Field(default=768, ge=64, le=3072)
+    gemini_api_key: SecretStr | None = None
+
     # --- Sessions & auth ---
     # Signing key for session cookies. If unset, a random key is generated once and persisted
     # to ``<data_dir>/.secret_key`` (mode 0600) so sessions survive restarts.
@@ -59,6 +73,14 @@ class Settings(BaseSettings):
         if "*" in value:
             raise ValueError("wildcard origin is not allowed with credentialed requests")
         return [origin.rstrip("/") for origin in value]
+
+    @property
+    def uploads_dir(self) -> Path:
+        return Path(self.data_dir) / "uploads"
+
+    @property
+    def chroma_dir(self) -> Path:
+        return Path(self.data_dir) / "chroma"
 
     @property
     def is_production(self) -> bool:
