@@ -97,8 +97,6 @@ def extract_sections(path: Path, kind: DocumentKind) -> list[Section]:
     return cleaned
 
 
-# ------------------------------------------------------------------ text helpers
-
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _SPACES = re.compile("[ \t\u00a0]+")  # space, tab, no-break space
 _BLANK_LINES = re.compile(r"\n{3,}")
@@ -144,9 +142,6 @@ def _split_markdown(text: str) -> list[Section]:
     return sections
 
 
-# ------------------------------------------------------------------ PDF
-
-
 def _extract_pdf(path: Path) -> list[Section]:
     from pypdf import PdfReader
     from pypdf.errors import PdfReadError
@@ -169,9 +164,6 @@ def _extract_pdf(path: Path) -> list[Section]:
         raise
     except (PdfReadError, ValueError, KeyError, TypeError) as exc:
         raise ExtractionError("PDF could not be read (it may be corrupt).") from exc
-
-
-# ------------------------------------------------------------------ DOCX
 
 
 def _check_zip(path: Path) -> None:

@@ -148,8 +148,6 @@ class UtteranceSegmenter:
             return []
         return [self._finish(trim_silence=True)]
 
-    # ------------------------------------------------------------------ internals
-
     def _finish(self, *, trim_silence: bool) -> UtteranceEnded:
         utterance = self._current
         assert utterance is not None

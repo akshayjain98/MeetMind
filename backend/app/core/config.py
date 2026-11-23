@@ -33,7 +33,7 @@ class Settings(BaseSettings):
         "http://127.0.0.1:3000",
     ]
 
-    # Cap on request bodies (bytes). JSON payloads are small; file uploads (M5) get their own limit.
+    # Cap on request bodies (bytes). File uploads get their own limit.
     max_request_body_bytes: int = Field(default=1_000_000, gt=0)
 
     # --- Documents & RAG ---
@@ -101,10 +101,6 @@ class Settings(BaseSettings):
         if "*" in value:
             raise ValueError("wildcard origin is not allowed with credentialed requests")
         return [origin.rstrip("/") for origin in value]
-
-    @property
-    def uploads_dir(self) -> Path:
-        return Path(self.data_dir) / "uploads"
 
     @property
     def is_production(self) -> bool:

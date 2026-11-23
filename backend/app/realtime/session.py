@@ -70,8 +70,6 @@ class MeetingSession:
         self._ended = False
         self._log = logger.bind(meeting_id=str(meeting_id))
 
-    # ------------------------------------------------------------------ entry point
-
     async def run(self) -> None:
         await self._ws.accept()
         claimed = False
@@ -108,8 +106,6 @@ class MeetingSession:
                 await self._safely(consumer.on_stop(ended=self._ended))
             self._log.info("meeting_socket_closed", ended=self._ended)
 
-    # ------------------------------------------------------------------ registry callbacks
-
     async def replace(self) -> None:
         self._log.info("meeting_socket_replaced")
         await self._send({"type": "error", "code": "replaced", "message": "Connected elsewhere."})
@@ -119,8 +115,6 @@ class MeetingSession:
         self._ended = True
         await self._send({"type": "meeting_ended"})
         await self._close(CloseCode.NORMAL, "meeting ended")
-
-    # ------------------------------------------------------------------ phases
 
     async def _meeting_status(self) -> MeetingStatus | None:
         async with self._session_factory() as db:
@@ -224,8 +218,6 @@ class MeetingSession:
                     "sources": {s.value: t.snapshot() for s, t in self._trackers.items()},
                 }
             )
-
-    # ------------------------------------------------------------------ transport helpers
 
     async def _receive(self, *, wait_s: float) -> Message:
         if self._closing:

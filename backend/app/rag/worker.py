@@ -36,8 +36,6 @@ class IngestionWorker:
         self._queued: set[Job] = set()
         self._task: asyncio.Task[None] | None = None
 
-    # ------------------------------------------------------------------ enqueue
-
     def enqueue_document(self, document_id: uuid.UUID) -> None:
         self._put(("document", document_id))
 
@@ -51,8 +49,6 @@ class IngestionWorker:
         if job not in self._queued:
             self._queued.add(job)
             self._queue.put_nowait(job)
-
-    # ------------------------------------------------------------------ lifecycle
 
     def start(self) -> None:
         if self._task is None:
@@ -89,8 +85,6 @@ class IngestionWorker:
             for project_id in project_ids:
                 self.enqueue_project_fields(project_id)
         self.enqueue_pending()
-
-    # ------------------------------------------------------------------ loop
 
     async def _run(self) -> None:
         while True:

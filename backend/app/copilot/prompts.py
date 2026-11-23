@@ -40,8 +40,6 @@ def _escape(text: str) -> str:
     return text.replace("</", "<\\/")
 
 
-# ------------------------------------------------------------------ detection
-
 Category = Literal[
     "project", "experience", "technical", "behavioral", "logistics", "small_talk", "other"
 ]
@@ -80,8 +78,6 @@ def detection_prompt(context: CopilotContext, history: list[Line], turn: str) ->
         f"<turn>{_escape(turn)}</turn>"
     )
 
-
-# ------------------------------------------------------------------ answers
 
 ANSWER_SYSTEM = f"""You are a discreet interview copilot. The candidate reads your suggestion and
 says it out loud, so write exactly what they should say: first person, natural spoken language,

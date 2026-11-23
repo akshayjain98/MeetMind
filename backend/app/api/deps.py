@@ -32,8 +32,6 @@ from app.services.profile import ProfileService
 from app.services.project import ProjectService
 from app.storage.files import LocalFileStorage
 
-# ------------------------------------------------------------ app-scoped singletons
-
 
 def get_settings(request: Request) -> Settings:
     settings: Settings = request.app.state.settings
@@ -81,8 +79,6 @@ StorageDep = Annotated[LocalFileStorage, Depends(get_file_storage)]
 WorkerDep = Annotated[IngestionWorker, Depends(get_ingestion_worker)]
 SignerDep = Annotated[SessionSigner, Depends(get_session_signer)]
 TicketStoreDep = Annotated[WebSocketTicketStore, Depends(get_ws_ticket_store)]
-
-# ------------------------------------------------------------ request-scoped
 
 
 async def get_db_session(request: Request) -> AsyncIterator[AsyncSession]:
@@ -161,8 +157,6 @@ DocumentServiceDep = Annotated[DocumentService, Depends(get_document_service)]
 RetrieverDep = Annotated[Retriever, Depends(get_retriever)]
 MeetingServiceDep = Annotated[MeetingService, Depends(get_meeting_service)]
 
-# ------------------------------------------------------------ authentication
-
 
 async def get_current_profile(
     request: Request, settings: SettingsDep, signer: SignerDep, profiles: ProfileRepoDep
@@ -177,8 +171,6 @@ async def get_current_profile(
 
 CurrentProfile = Annotated[UserProfile, Depends(get_current_profile)]
 
-# ------------------------------------------------------------ authorization
-
 
 async def get_owned_project(
     project_id: uuid.UUID, profile: CurrentProfile, projects: ProjectRepoDep
@@ -191,8 +183,6 @@ async def get_owned_project(
 
 
 OwnedProject = Annotated[Project, Depends(get_owned_project)]
-
-# ------------------------------------------------------------ websocket
 
 
 def get_ws_ticket_store_ws(websocket: WebSocket) -> WebSocketTicketStore:

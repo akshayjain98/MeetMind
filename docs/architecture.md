@@ -273,7 +273,7 @@ flowchart LR
 - **Retrieval** embeds the query (task type `RETRIEVAL_QUERY`) and runs one pgvector query over
   `project_knowledge`: cosine distance, filtered by `project_id` and the current
   `embedding_model`, top k. Vectors and chunks are the same row, so there are no stale or foreign
-  vectors to reconcile. The search is exact (no ANN index); see D37.
+  vectors to reconcile. The search is exact (no ANN index); see D48.
 - **Recovery.** At startup a queued job re-enqueues documents stuck in uploaded/processing,
   re-syncs project fields, and embeds rows with no vector for the current model. That covers
   crashes, a missing API key, and an embedding-model change (old vectors are overwritten in place).

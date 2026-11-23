@@ -14,8 +14,6 @@ from itsdangerous import BadSignature, URLSafeTimedSerializer
 
 from app.core.config import Settings
 
-# ---------------------------------------------------------------- passwords
-
 
 class PasswordHasher:
     """Argon2id with library defaults (OWASP-recommended parameters)."""
@@ -36,9 +34,6 @@ class PasswordHasher:
 
     def burn_time(self, password: str) -> None:
         self.verify(self._dummy_hash, password)
-
-
-# ---------------------------------------------------------------- secret key
 
 
 def resolve_secret_key(settings: Settings) -> str:
@@ -65,9 +60,6 @@ def resolve_secret_key(settings: Settings) -> str:
     return key
 
 
-# ---------------------------------------------------------------- sessions
-
-
 class SessionSigner:
     """Stateless signed session token carrying the profile id.
 
@@ -90,9 +82,6 @@ class SessionSigner:
             return uuid.UUID(data["pid"])
         except (BadSignature, KeyError, TypeError, ValueError):
             return None
-
-
-# ---------------------------------------------------------------- websocket tickets
 
 
 @dataclass(frozen=True, slots=True)

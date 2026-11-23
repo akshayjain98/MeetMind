@@ -4,7 +4,6 @@ Short ADR-style records. Newest at the bottom.
 
 ### D1. PostgreSQL is the source of truth; ChromaDB is a derived index
 *Superseded in part by D48: vectors now live in Postgres itself (pgvector). Postgres remains the source of truth.*
-*Superseded by D37 (pgvector): embeddings now live in Postgres too.*
 Every chunk is a `project_knowledge` row, and its UUID is the Chroma vector id. The vector index can
 be dropped and rebuilt from Postgres, so backups, deletes and authorization have a single authority.
 **Trade-off:** chunk text is stored twice (Postgres + Chroma metadata). Acceptable at MVP scale.
@@ -150,7 +149,6 @@ itself a queued job, so a database that's down at boot doesn't crash startup.
 
 ### D32. One Chroma collection per embedding model
 *Superseded by D48: one `vector` column, filtered by `embedding_model`.*
-*Superseded by D37: the model is now a row-level filter (`embedding_model`), not a collection.*
 Vectors from different models or dimensions can't share an index. The collection name is a hash
 of `model_id` (e.g. `gemini:gemini-embedding-001@768`), and every row records its
 `embedding_model`. Changing the model means rows get re-embedded at startup and old collections
@@ -244,7 +242,7 @@ An STT outage shouldn't stop capture or end the meeting. Audio keeps streaming, 
 are discarded, and the user sees a throttled warning.
 
 ### D48. pgvector instead of ChromaDB
-*(Renumbered from D37, which collided with the M6 entries. Supersedes the derived-index part of D1, and D32.)*
+*(Supersedes the derived-index part of D1, and D32.)*
 Embeddings moved into Postgres: a dimensionless `vector` column on `project_knowledge`, next to the
 chunk it belongs to. One store instead of two means a chunk and its vector commit or roll back
 together, cascades delete both, backups cover both, and the `project_id` filter is plain SQL.
@@ -262,9 +260,9 @@ dependency (chromadb and its transitive deps).
 - **Image.** `pgvector/pgvector:0.8.1-pg17` (Debian) replaces `postgres:17-alpine`. The old
   musl data directory isn't collation-safe under glibc, so data moved by `pg_dump`/`pg_restore`
   into a new volume (`meetmind-pgvector-data`). The old volume is left untouched as a rollback.
-- **Data migration.** Revision 0003 adds the column and marks rows unembedded, and
-  `scripts/migrate_chroma_to_pgvector.py` (run with `uv run --with chromadb`) copies the old
-  vectors back by row id. Anything it can't fill is re-embedded by startup recovery.
+- **Data migration.** Revision 0003 adds the column and marks rows unembedded. A one-off script
+  copied the old Chroma vectors back by row id (since removed; see git history), and anything it
+  couldn't fill was re-embedded by startup recovery.
 
 ### D49. Question detection: local backchannel filter, then a structured LLM call
 "Okay", "great" and similar never cost a model call. Everything else goes to the LLM with JSON

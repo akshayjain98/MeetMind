@@ -1,6 +1,4 @@
-"""Async engine and session factory. FastAPI dependencies are wired in the next milestone."""
-
-from collections.abc import AsyncIterator
+"""Async engine and session factory."""
 
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -16,14 +14,3 @@ def create_engine(database_url: str, *, echo: bool = False) -> AsyncEngine:
 
 def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
     return async_sessionmaker(engine, expire_on_commit=False)
-
-
-async def session_scope(factory: async_sessionmaker[AsyncSession]) -> AsyncIterator[AsyncSession]:
-    """Yield a session that commits on success and rolls back on error."""
-    async with factory() as session:
-        try:
-            yield session
-            await session.commit()
-        except Exception:
-            await session.rollback()
-            raise

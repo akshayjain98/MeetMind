@@ -57,8 +57,6 @@ class KnowledgeIndexer:
         self._storage = storage
         self._chunking = chunking
 
-    # ------------------------------------------------------------------ documents
-
     async def process_document(self, document_id: uuid.UUID) -> None:
         doc = await self._session.get(ProjectDocument, document_id)
         if doc is None:
@@ -117,8 +115,6 @@ class KnowledgeIndexer:
         if doc is not None:
             doc.status, doc.error_message, doc.chunk_count = DocumentStatus.FAILED, message, 0
         await self._session.commit()
-
-    # ------------------------------------------------------------------ project fields
 
     async def sync_project_fields(self, project_id: uuid.UUID) -> None:
         """Bring field chunks in line with the project's current fields.
@@ -192,8 +188,6 @@ class KnowledgeIndexer:
             added=len(new_rows),
         )
 
-    # ------------------------------------------------------------------ recovery
-
     async def embed_pending(self, batch_size: int = 256) -> int:
         """Embed rows that have no vector for the current model (crash recovery, model change)."""
         total = 0
@@ -220,8 +214,6 @@ class KnowledgeIndexer:
             await self._session.commit()
             total += len(rows)
             logger.info("pending_embeddings_processed", count=len(rows))
-
-    # ------------------------------------------------------------------ shared
 
     async def _embed_and_store(
         self,

@@ -1,4 +1,4 @@
-"""Per-source audio bookkeeping and the consumer interface that STT plugs into (Milestone 7)."""
+"""Per-source audio bookkeeping and the consumer interface that STT plugs into."""
 
 import math
 import time
@@ -105,7 +105,7 @@ class SourceTracker:
 
 
 class AudioConsumer(Protocol):
-    """Receives a live meeting's audio. Milestone 7 adds speech-to-text as a consumer."""
+    """Receives a live meeting's audio (speech-to-text, the answer copilot)."""
 
     async def on_start(self, meeting_id: uuid.UUID, sources: list[AudioSource]) -> None: ...
     async def on_audio(self, frame: AudioFrame) -> None: ...

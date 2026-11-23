@@ -48,5 +48,3 @@ export function applyAnswerEvent(state: AnswersState, event: AnswerEvent): Answe
 export function mergeAnswers(state: AnswersState, answers: AnswerRead[]): AnswersState {
   return answers.reduce((s, a) => ({ ...s, items: upsert(s.items, a) }), state);
 }
-
-export const isStreaming = (answer: AnswerRead) => answer.status === "streaming";

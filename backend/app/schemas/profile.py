@@ -50,7 +50,7 @@ class Skill(_Strict):
 
 
 class CommunicationStyle(_Strict):
-    """How suggested answers should sound. Consumed by answer generation (Milestone 8)."""
+    """How suggested answers should sound. Consumed by answer generation."""
 
     tone: Literal["conversational", "professional", "technical"] = "conversational"
     answer_length: Literal["brief", "standard", "detailed"] = "brief"

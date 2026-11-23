@@ -93,8 +93,6 @@ class TranscriptionConsumer:
         self._last_error_report = -1e9
         self._log = logger.bind(meeting_id=str(meeting_id))
 
-    # ------------------------------------------------------------------ AudioConsumer
-
     async def on_start(self, meeting_id: uuid.UUID, sources: list[AudioSource]) -> None:
         self._hints = await self._load_hints()
         self._next_sequence = await self._max_sequence() + 1
@@ -132,8 +130,6 @@ class TranscriptionConsumer:
             for task in pending:
                 task.cancel()
                 self._log.warning("stt_drain_timeout")
-
-    # ------------------------------------------------------------------ events
 
     async def _handle(self, source: AudioSource, event: SegmentEvent) -> None:
         speaker = SPEAKER[source].value
@@ -216,8 +212,6 @@ class TranscriptionConsumer:
                 }
             )
             await self._notify(functools.partial(_call_on_final, segment=segment))
-
-    # ------------------------------------------------------------------ persistence
 
     async def _persist(
         self, source: AudioSource, event: UtteranceEnded, text: str, language: str | None

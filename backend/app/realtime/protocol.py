@@ -101,9 +101,6 @@ def encode_audio_frame(frame: AudioFrame) -> bytes:
     return header + frame.pcm
 
 
-# ------------------------------------------------------------------ client control messages
-
-
 class _Message(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

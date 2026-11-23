@@ -46,11 +46,6 @@ class UnauthenticatedError(AppError):
     code = "unauthenticated"
 
 
-class ForbiddenError(AppError):
-    status_code = 403
-    code = "forbidden"
-
-
 def error_body(code: str, message: str, details: Any = None) -> dict[str, Any]:
     request_id = structlog.contextvars.get_contextvars().get("request_id")
     return {

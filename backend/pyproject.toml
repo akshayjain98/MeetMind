@@ -64,8 +64,3 @@ known-third-party = ["alembic"]
 [[tool.mypy.overrides]]
 module = ["asyncpg", "asyncpg.*"]
 ignore_missing_imports = true
-
-[[tool.mypy.overrides]]
-# Only the one-off scripts/migrate_chroma_to_pgvector.py uses it, via `uv run --with chromadb`.
-module = ["chromadb", "chromadb.*"]
-ignore_missing_imports = true

@@ -1,8 +1,7 @@
 """store embeddings in Postgres with pgvector (replaces ChromaDB)
 
 Adds a dimensionless ``vector`` column to ``project_knowledge``. Existing rows had their vectors
-in ChromaDB, so they are marked unembedded here; ``scripts/migrate_chroma_to_pgvector.py`` copies
-the old vectors back in, and anything it can't fill is re-embedded by the worker at startup.
+in ChromaDB, so they are marked unembedded here and re-embedded by the worker at startup.
 
 Revision ID: 0003
 Revises: 0002

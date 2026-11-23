@@ -95,8 +95,6 @@ class Copilot:
         self._last_answer_id: uuid.UUID | None = None
         self._log = logger.bind(meeting_id=str(meeting_id))
 
-    # ------------------------------------------------------------------ AudioConsumer
-
     async def on_start(self, meeting_id: uuid.UUID, sources: list[AudioSource]) -> None:
         async with self._session_factory() as db:
             row = (
@@ -164,8 +162,6 @@ class Copilot:
         if tasks:
             await asyncio.wait(tasks, timeout=10)
 
-    # ------------------------------------------------------------------ transcript listener
-
     async def on_speech(self, source: AudioSource, speaking: bool) -> None:
         if source != AudioSource.TAB:
             return
@@ -185,8 +181,6 @@ class Copilot:
         turn = " ".join(s.text for s in self._pending)
         # Complete-looking questions go straight away; otherwise give the interviewer a moment.
         self._schedule_turn(delay=0.0 if looks_like_question(turn) else self._turn_gap_s)
-
-    # ------------------------------------------------------------------ turns
 
     def _schedule_turn(self, *, delay: float) -> None:
         if self._gap_task is not None:
@@ -244,8 +238,6 @@ class Copilot:
             ):
                 return recent.answer_id
         return None
-
-    # ------------------------------------------------------------------ answers
 
     async def _start_answer(
         self,

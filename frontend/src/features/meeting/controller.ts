@@ -12,8 +12,6 @@ import type { MeetingRead, MeetingsApi, TranscriptSegment } from "./api";
 import { type TranscriptState, EMPTY_TRANSCRIPT, applyTranscriptEvent, mergeFinals } from "./transcript";
 import { type AnswerEvent, type AnswersState, EMPTY_ANSWERS, applyAnswerEvent, mergeAnswers } from "./answers";
 
-// ------------------------------------------------------------------ protocol types
-
 export interface ServerSourceStats {
   state: "active" | "muted" | "ended";
   frames: number;
@@ -66,8 +64,6 @@ const TERMINAL: Record<number, string | null> = {
   4410: null, // meeting ended
   4429: "Audio was sent too fast and the server closed the connection.",
 };
-
-// ------------------------------------------------------------------ state
 
 export type Phase = "idle" | "starting" | "live" | "reconnecting" | "stopping" | "ended" | "failed";
 export type SourceStatus = "off" | "starting" | "active" | "muted" | "ended" | "error";
@@ -164,8 +160,6 @@ export class LiveMeetingController {
   get isActive(): boolean {
     return ["starting", "live", "reconnecting", "stopping"].includes(this.snapshot.phase);
   }
-
-  // ------------------------------------------------------------------ public actions
 
   async start(options: StartOptions): Promise<void> {
     if (this.isActive) return;
@@ -283,8 +277,6 @@ export class LiveMeetingController {
     this.clearReconnect();
     await this.teardown();
   }
-
-  // ------------------------------------------------------------------ connection
 
   private async connect(sources: AudioSourceName[]): Promise<void> {
     const meeting = this.snapshot.meeting!;
@@ -441,8 +433,6 @@ export class LiveMeetingController {
     }
   }
 
-  // ------------------------------------------------------------------ audio
-
   private async startPipeline(source: AudioSourceName): Promise<void> {
     const stream = this.streams[source]!;
     this.pipelines[source] = await this.deps.createPipeline(stream, this.deps.now() - this.captureStart, {
@@ -468,8 +458,6 @@ export class LiveMeetingController {
     });
     this.patchSource(source, { status: "active", error: null });
   }
-
-  // ------------------------------------------------------------------ helpers
 
   private sendJson(message: object): void {
     if (this.socket && this.socketReady && this.socket.readyState === OPEN) {

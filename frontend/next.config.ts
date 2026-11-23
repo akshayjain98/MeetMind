@@ -7,7 +7,7 @@ const securityHeaders = [
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "X-Frame-Options", value: "DENY" },
   { key: "Referrer-Policy", value: "same-origin" },
-  // Mic + tab capture are needed from Milestone 6; nothing else is.
+  // Mic + tab capture are needed; nothing else is.
   {
     key: "Permissions-Policy",
     value: "microphone=(self), display-capture=(self), camera=(), geolocation=()",
