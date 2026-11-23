@@ -21,8 +21,17 @@ uv run alembic upgrade head
 uv run uvicorn --factory app.main:create_app --host 127.0.0.1 --port 8000 --reload
 ```
 
-Then open http://127.0.0.1:8000/docs. Create the local account with `POST /api/v1/auth/register`
-(or via the UI from Milestone 3).
+API docs: http://127.0.0.1:8000/docs
+
+## Frontend quickstart
+
+```bash
+cd frontend
+npm install
+npm run dev        # http://localhost:3000, proxies /api/* to the backend on :8000
+```
+
+On first visit you'll be asked to create the local account.
 
 ## Checks
 
@@ -30,9 +39,18 @@ Then open http://127.0.0.1:8000/docs. Create the local account with `POST /api/v
 cd backend
 uv run pytest            # unit + integration (creates/migrates the meetmind_test DB)
 uv run ruff check . && uv run ruff format --check .
-uv run mypy app tests
+uv run mypy app tests scripts
 uv run alembic check     # no un-migrated model changes
+
+cd ../frontend
+npm run lint && npm run typecheck
+npm test                 # Vitest unit + component tests
+npm run test:e2e         # Playwright: prod build + real backend on a fresh meetmind_e2e DB
+                         # (first time: npx playwright install chromium)
+npm run api:check        # generated API types match the backend
 ```
+
+After changing backend request/response models, run `npm run api:generate` in `frontend/`.
 
 ## Creating a migration
 

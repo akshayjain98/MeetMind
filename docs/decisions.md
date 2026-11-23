@@ -78,5 +78,46 @@ They use the real middleware stack, the real lifespan and real commits, with tab
 around each test. Model tests keep using rollback-only transactions. WebSocket tests use Starlette's
 TestClient, since httpx has no WS support.
 
+
+### D18. Browser talks to one origin; Next rewrites `/api/*` to FastAPI
+This keeps the httpOnly session cookie first-party and `SameSite=Strict`, with no CORS
+configuration in the normal path. The backend's Origin and Host checks still apply to proxied
+requests (verified by e2e). The backend URL is a server-only env var and never reaches the browser.
+
+### D19. Client-rendered app on static shells, not server-side session reads
+FastAPI owns auth. Reading the cookie in Server Components would duplicate session validation in
+Node and, with Cache Components, push every page behind Suspense or `use cache: private`. Instead
+`proxy.ts` does a presence-only redirect, and the backend decides authorization.
+
+### D20. OpenAPI-generated types + openapi-fetch
+One source of truth for request and response shapes. Schema export runs without a server or
+database. `api:check` catches drift. All errors are normalized into `ApiError` (status, code,
+message, field errors, request id).
+
+### D21. Zustand stores created per provider, with injected dependencies
+Following the Zustand guidance for Next.js, there's no module-level store that could be shared
+across server renders. `createAuthStore({ api })` takes an `AuthApi` interface, so tests use a fake.
+
+### D22. Logout is a full page load
+Cache Components preserves hidden routes' state via `<Activity>`. Next's own guidance is a full
+reload on logout, so nothing from the previous session survives.
+
+### D23. shadcn/ui on Radix (Nova preset); `cn` from shadcn's own package
+The `cn` dependency was checked: it's published by the shadcn maintainer from `shadcn-ui/cn`, a
+drop-in for clsx + tailwind-merge. The shadcn CLI is a devDependency (code generation only).
+
+### D24. Test toolchain pinned for Node 20.18
+Vitest 4.1.12 (fixes critical advisories in Vitest 3's tinypool/mocker) + Vite 6 +
+plugin-react 4. Newer Vite/plugin versions need Node ≥ 20.19. Node 20 is past end-of-life, so
+upgrading to Node 22 LTS would let these float to current versions. The remaining `npm audit`
+findings are moderate, in the shadcn CLI's ts-morph/minimatch (dev-only codegen).
+
+### D25. E2E against the real stack
+Playwright runs a production build plus the real backend on a freshly reset `meetmind_e2e`
+database (ports 3100/8100). `scripts/reset_db.py` refuses databases not named `*_test`/`*_e2e`.
+Locators are role-based, because hidden Activity routes remain in the DOM.
+
 ### Known gaps (deliberately deferred)
 - No login rate limiting / lockout. Low risk on loopback; revisit if exposure changes.
+- No Content-Security-Policy yet. Next's inline bootstrap scripts need a nonce setup, so it's worth
+  doing once the page set stabilizes.

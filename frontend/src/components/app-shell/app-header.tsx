@@ -1,0 +1,54 @@
+"use client";
+
+import { LogOutIcon } from "lucide-react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import { useAuthStore } from "@/stores/auth-store-provider";
+
+import { NAV_ITEMS } from "./nav-items";
+
+export function AppHeader() {
+  const pathname = usePathname();
+  const profile = useAuthStore((s) => s.profile);
+  const logout = useAuthStore((s) => s.logout);
+
+  return (
+    <header className="border-b">
+      <div className="mx-auto flex h-14 w-full max-w-6xl items-center gap-6 px-4">
+        <Link href="/" className="font-semibold tracking-tight">
+          MeetMind
+        </Link>
+        <nav aria-label="Main" className="flex items-center gap-1 overflow-x-auto">
+          {NAV_ITEMS.map((item) => {
+            const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                aria-current={active ? "page" : undefined}
+                className={cn(
+                  "rounded-md px-3 py-1.5 text-sm whitespace-nowrap transition-colors",
+                  active
+                    ? "bg-accent text-accent-foreground font-medium"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {item.label}
+              </Link>
+            );
+          })}
+        </nav>
+        <div className="ml-auto flex items-center gap-3">
+          <span className="text-muted-foreground hidden text-sm sm:inline">{profile?.full_name}</span>
+          <Button variant="ghost" size="sm" onClick={() => void logout()}>
+            <LogOutIcon aria-hidden />
+            Sign out
+          </Button>
+        </div>
+      </div>
+    </header>
+  );
+}

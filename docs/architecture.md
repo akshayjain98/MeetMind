@@ -107,20 +107,55 @@ values, and 500s never leak exception text.
 
 OpenAPI: `/api/v1/openapi.json` (interactive `/docs` outside production).
 
-## 3. Frontend layout (planned)
+## 3. Frontend
+
+Next.js 16 (App Router, Cache Components + Partial Prefetching), React 19, strict TypeScript,
+Tailwind v4, shadcn/ui (Radix, Nova preset), Zustand.
 
 ```
 frontend/src/
-  app/(routes)/profile | project | meeting/[id] | answers/[meetingId]
-  components/ui/       shadcn/ui primitives
-  features/            profile, project, meeting (capture, transcript, answers)
-  lib/api/             typed REST client (types generated from FastAPI OpenAPI)
-  lib/audio/           capture, AudioWorklet, frame encoder
-  lib/ws/              typed meeting socket client with reconnect
-  stores/              Zustand: meetingStore (transcript, answers, capture state)
+  proxy.ts                 optimistic gate: no session cookie → /login?next=…
+  app/
+    layout.tsx             fonts, theme, AuthStoreProvider, toaster
+    login/page.tsx         register-or-login (chosen by /auth/status)
+    (app)/layout.tsx       AuthGate + AppHeader: every screen below is authenticated
+    (app)/page.tsx         workflow overview
+    (app)/profile|project|meeting|answers   the four MVP screens (placeholders until M4/M6/M8)
+  components/ui/           shadcn/ui primitives (generated, owned by us)
+  components/app-shell/    header + nav
+  features/auth/           AuthApi (interface + HTTP impl), AuthForm, AuthGate, LoginScreen
+  lib/api/                 schema.d.ts (generated), typed client, ApiError normalization
+  stores/                  Zustand stores, created per provider (never module singletons)
 ```
 
-No secrets reach the browser; all provider calls are server-side.
+**Rendering model.** Pages are static shells; interactive parts are client components that call the
+API from the browser. FastAPI owns the session, so the Next server never reads it, apart from
+`proxy.ts` checking whether the cookie is present.
+
+**Same-origin API.** Next rewrites `/api/*` to the backend (`MEETMIND_BACKEND_URL`, server-side
+only). The browser only ever talks to the frontend origin, so the session cookie is first-party,
+`SameSite=Strict` works, and CORS isn't involved. The WebSocket (M6) will connect to the backend
+directly with a ticket, since a ticket doesn't need a cookie.
+
+**Typed contract.** `npm run api:generate` exports FastAPI's OpenAPI schema (no server or DB
+needed) and runs `openapi-typescript`. `npm run api:check` fails if the committed types are stale.
+
+**Auth flow.**
+1. `proxy.ts` redirects to `/login?next=<path>` when no session cookie is present.
+2. `AuthGate` calls `/auth/me`. On 401, which covers expired or forged cookies the proxy can't
+   judge, it redirects to `/login`.
+3. `LoginScreen` shows registration on first run and login afterwards. After success it navigates
+   to a validated `next`, which must be a same-origin path, so it can't be an open redirect.
+4. Logout clears the cookie, then does a full page load so no client state survives. Cache
+   Components keeps visited routes mounted as hidden `<Activity>`, so a router push would leak
+   state.
+
+**Activity caveat for later milestones.** Effects of hidden routes are cleaned up and re-run on
+re-show. The live meeting screen (M6) must tie microphone/tab capture and the WebSocket to effect
+cleanup, or deliberately keep them alive across navigation.
+
+**Security headers.** `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: same-origin`,
+`Permissions-Policy` granting only `microphone` and `display-capture` to self. No `X-Powered-By`.
 
 ## 4. Data model
 
@@ -249,8 +284,8 @@ Structured JSON logs with `request_id` and `meeting_id` context. Answer latency 
 | # | Milestone | Status |
 |---|---|---|
 | 1 | Architecture & database design | ✅ done |
-| 2 | Backend foundation (app factory, DI, logging, errors, auth, health) | ✅ done — awaiting review |
-| 3 | Frontend foundation (Next.js, Tailwind, shadcn/ui, Zustand, API client) | |
+| 2 | Backend foundation (app factory, DI, logging, errors, auth, health) | ✅ done |
+| 3 | Frontend foundation (Next.js, Tailwind, shadcn/ui, Zustand, API client) | ✅ done — awaiting review |
 | 4 | Profile & project management (REST + screens) | |
 | 5 | RAG (upload, extraction, chunking, embeddings, Chroma, retrieval) | |
 | 6 | Audio capture & binary WS streaming | |
