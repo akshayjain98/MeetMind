@@ -143,6 +143,61 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Profile */
+        get: operations["get_profile_api_v1_profile_get"];
+        /** Update Profile */
+        put: operations["update_profile_api_v1_profile_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Projects */
+        get: operations["list_projects_api_v1_projects_get"];
+        put?: never;
+        /** Create Project */
+        post: operations["create_project_api_v1_projects_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Project */
+        get: operations["get_project_api_v1_projects__project_id__get"];
+        /** Update Project */
+        put: operations["update_project_api_v1_projects__project_id__put"];
+        post?: never;
+        /** Delete Project */
+        delete: operations["delete_project_api_v1_projects__project_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -154,6 +209,43 @@ export interface components {
              * @description Whether the local account has been created.
              */
             registered: boolean;
+        };
+        /** Challenge */
+        Challenge: {
+            /** Challenge */
+            challenge: string;
+            /** Outcome */
+            outcome?: string | null;
+            /** Solution */
+            solution?: string | null;
+        };
+        /**
+         * CommunicationStyle
+         * @description How suggested answers should sound. Consumed by answer generation (Milestone 8).
+         */
+        CommunicationStyle: {
+            /**
+             * Answer Length
+             * @default brief
+             * @enum {string}
+             */
+            answer_length: "brief" | "standard" | "detailed";
+            /**
+             * Language
+             * @default en
+             */
+            language: string;
+            /**
+             * Notes
+             * @description Free-form guidance, e.g. 'avoid buzzwords'.
+             */
+            notes?: string | null;
+            /**
+             * Tone
+             * @default conversational
+             * @enum {string}
+             */
+            tone: "conversational" | "professional" | "technical";
         };
         /** ErrorDetail */
         ErrorDetail: {
@@ -169,6 +261,51 @@ export interface components {
         /** ErrorResponse */
         ErrorResponse: {
             error: components["schemas"]["ErrorDetail"];
+        };
+        /** ExperienceEntry */
+        "ExperienceEntry-Input": {
+            /** Company */
+            company: string;
+            /**
+             * End
+             * @description YYYY-MM; null means present
+             */
+            end?: string | null;
+            /** Highlights */
+            highlights?: string[];
+            /**
+             * Start
+             * @description YYYY-MM
+             */
+            start?: string | null;
+            /** Title */
+            title: string;
+        };
+        /** ExperienceEntry */
+        "ExperienceEntry-Output": {
+            /** Company */
+            company: string;
+            /**
+             * End
+             * @description YYYY-MM; null means present
+             */
+            end?: string | null;
+            /** Highlights */
+            highlights?: string[];
+            /**
+             * Start
+             * @description YYYY-MM
+             */
+            start?: string | null;
+            /** Title */
+            title: string;
+        };
+        /** Feature */
+        Feature: {
+            /** Description */
+            description?: string | null;
+            /** Name */
+            name: string;
         };
         /** HealthStatus */
         HealthStatus: {
@@ -186,6 +323,41 @@ export interface components {
             /** Username */
             username: string;
         };
+        /** ProfileRead */
+        ProfileRead: {
+            communication_style?: components["schemas"]["CommunicationStyle"];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Experience */
+            experience?: components["schemas"]["ExperienceEntry-Output"][];
+            /** Full Name */
+            full_name: string;
+            /** Headline */
+            headline?: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Responsibilities */
+            responsibilities?: string[];
+            /** Summary */
+            summary?: string | null;
+            /** Technical Skills */
+            technical_skills?: components["schemas"]["Skill"][];
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Username */
+            username: string;
+            /** Years Of Experience */
+            years_of_experience?: number | null;
+        };
         /** ProfileSummary */
         ProfileSummary: {
             /** Full Name */
@@ -197,6 +369,160 @@ export interface components {
             id: string;
             /** Username */
             username: string;
+        };
+        /**
+         * ProfileUpdate
+         * @description Full replacement of the editable profile (PUT semantics). Credentials aren't editable.
+         */
+        ProfileUpdate: {
+            communication_style?: components["schemas"]["CommunicationStyle"];
+            /** Experience */
+            experience?: components["schemas"]["ExperienceEntry-Input"][];
+            /** Full Name */
+            full_name: string;
+            /** Headline */
+            headline?: string | null;
+            /** Responsibilities */
+            responsibilities?: string[];
+            /** Summary */
+            summary?: string | null;
+            /** Technical Skills */
+            technical_skills?: components["schemas"]["Skill"][];
+            /** Years Of Experience */
+            years_of_experience?: number | null;
+        };
+        /** ProjectCreate */
+        ProjectCreate: {
+            /** Architecture */
+            architecture?: string | null;
+            /** Challenges */
+            challenges?: components["schemas"]["Challenge"][];
+            /**
+             * Contribution
+             * @description What you personally did
+             */
+            contribution?: string | null;
+            /**
+             * Country
+             * @description Where the project was delivered
+             */
+            country?: string | null;
+            /** Features */
+            features?: components["schemas"]["Feature"][];
+            /** Implementation Details */
+            implementation_details?: string | null;
+            /** Name */
+            name: string;
+            /** Overview */
+            overview?: string | null;
+            /**
+             * Role
+             * @description Your role on the project
+             */
+            role?: string | null;
+            /** Technologies */
+            technologies?: string[];
+        };
+        /** ProjectRead */
+        ProjectRead: {
+            /** Architecture */
+            architecture?: string | null;
+            /** Challenges */
+            challenges?: components["schemas"]["Challenge"][];
+            /**
+             * Contribution
+             * @description What you personally did
+             */
+            contribution?: string | null;
+            /**
+             * Country
+             * @description Where the project was delivered
+             */
+            country?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Features */
+            features?: components["schemas"]["Feature"][];
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Implementation Details */
+            implementation_details?: string | null;
+            /** Name */
+            name: string;
+            /** Overview */
+            overview?: string | null;
+            /**
+             * Role
+             * @description Your role on the project
+             */
+            role?: string | null;
+            /** Technologies */
+            technologies?: string[];
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** ProjectSummary */
+        ProjectSummary: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Role */
+            role: string | null;
+            /** Technologies */
+            technologies: string[];
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * ProjectUpdate
+         * @description Full replacement (PUT semantics).
+         */
+        ProjectUpdate: {
+            /** Architecture */
+            architecture?: string | null;
+            /** Challenges */
+            challenges?: components["schemas"]["Challenge"][];
+            /**
+             * Contribution
+             * @description What you personally did
+             */
+            contribution?: string | null;
+            /**
+             * Country
+             * @description Where the project was delivered
+             */
+            country?: string | null;
+            /** Features */
+            features?: components["schemas"]["Feature"][];
+            /** Implementation Details */
+            implementation_details?: string | null;
+            /** Name */
+            name: string;
+            /** Overview */
+            overview?: string | null;
+            /**
+             * Role
+             * @description Your role on the project
+             */
+            role?: string | null;
+            /** Technologies */
+            technologies?: string[];
         };
         /** ReadinessStatus */
         ReadinessStatus: {
@@ -221,6 +547,15 @@ export interface components {
             password: string;
             /** Username */
             username: string;
+        };
+        /** Skill */
+        Skill: {
+            /** Level */
+            level?: ("beginner" | "intermediate" | "advanced" | "expert") | null;
+            /** Name */
+            name: string;
+            /** Years */
+            years?: number | null;
         };
         /** WebSocketTicket */
         WebSocketTicket: {
@@ -517,6 +852,333 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReadinessStatus"];
+                };
+            };
+        };
+    };
+    get_profile_api_v1_profile_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileRead"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    update_profile_api_v1_profile_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfileUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileRead"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_projects_api_v1_projects_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectSummary"][];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    create_project_api_v1_projects_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRead"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Duplicate project name */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_project_api_v1_projects__project_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRead"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Project not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    update_project_api_v1_projects__project_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRead"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Project not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Duplicate project name */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_project_api_v1_projects__project_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Project not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };

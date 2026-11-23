@@ -14,7 +14,11 @@ from app.api.router import api_router
 from app.core.config import Settings, get_settings
 from app.core.errors import register_error_handlers
 from app.core.logging import configure_logging, get_logger
-from app.core.middleware import OriginCheckMiddleware, RequestContextMiddleware
+from app.core.middleware import (
+    MaxBodySizeMiddleware,
+    OriginCheckMiddleware,
+    RequestContextMiddleware,
+)
 from app.core.security import (
     PasswordHasher,
     SessionSigner,
@@ -64,7 +68,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     register_error_handlers(app)
 
     # Starlette applies the last-added middleware outermost. Resulting order, outer → inner:
-    # RequestContext → TrustedHost → CORS → OriginCheck → routes
+    # RequestContext → TrustedHost → CORS → OriginCheck → MaxBodySize → routes
+    app.add_middleware(MaxBodySizeMiddleware, max_bytes=settings.max_request_body_bytes)
     app.add_middleware(OriginCheckMiddleware, allowed_origins=settings.allowed_origins)
     app.add_middleware(
         CORSMiddleware,

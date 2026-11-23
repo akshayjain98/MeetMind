@@ -6,6 +6,7 @@ import uuid
 
 import structlog
 from starlette.datastructures import Headers
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -96,3 +97,66 @@ class OriginCheckMiddleware:
                 await send({"type": "websocket.close", "code": 1008, "reason": "origin"})
                 return
         await self.app(scope, receive, send)
+
+
+PAYLOAD_TOO_LARGE_MESSAGE = "Request body too large."
+
+
+class _BodyTooLarge(StarletteHTTPException):
+    """An HTTPException on purpose: FastAPI turns any other error raised while reading the body
+    into a generic 400, but lets HTTPException through to the error handlers (which render 413)."""
+
+    def __init__(self) -> None:
+        super().__init__(status_code=413, detail=PAYLOAD_TOO_LARGE_MESSAGE)
+
+
+class MaxBodySizeMiddleware:
+    """Reject oversized HTTP request bodies with 413.
+
+    Checks ``Content-Length`` up front, and also counts streamed bytes, since chunked requests
+    have no length header.
+    """
+
+    def __init__(self, app: ASGIApp, max_bytes: int) -> None:
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        declared = Headers(scope=scope).get("content-length")
+        if declared is not None and declared.isdigit() and int(declared) > self.max_bytes:
+            await self._reject(scope, receive, send)
+            return
+
+        received = 0
+        response_started = False
+
+        async def limited_receive() -> Message:
+            nonlocal received
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > self.max_bytes:
+                    raise _BodyTooLarge
+            return message
+
+        async def tracking_send(message: Message) -> None:
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.app(scope, limited_receive, tracking_send)
+        except _BodyTooLarge:
+            if not response_started:
+                await self._reject(scope, receive, send)
+
+    async def _reject(self, scope: Scope, receive: Receive, send: Send) -> None:
+        response = JSONResponse(
+            status_code=413, content=error_body("content_too_large", PAYLOAD_TOO_LARGE_MESSAGE)
+        )
+        await response(scope, receive, send)

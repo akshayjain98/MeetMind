@@ -24,19 +24,27 @@ export class ApiError extends Error {
     this.requestId = args.requestId ?? null;
   }
 
-  /** Field-level messages from a 422, keyed by body field name (e.g. `{ username: "..." }`). */
+  /**
+   * Field-level messages from a 422, keyed by dotted body path, e.g.
+   * `{ username: "...", "experience.0.title": "..." }`. Errors on the body as a whole are keyed "".
+   */
   get fieldErrors(): Record<string, string> {
     if (this.code !== "validation_error" || !Array.isArray(this.details)) return {};
     const out: Record<string, string> = {};
     for (const item of this.details as unknown[]) {
       if (!isRecord(item) || !Array.isArray(item.loc) || typeof item.msg !== "string") continue;
-      const [where, field] = item.loc as unknown[];
-      if (where === "body" && typeof field === "string" && !(field in out)) {
-        out[field] = item.msg;
-      }
+      const [where, ...path] = item.loc as unknown[];
+      if (where !== "body") continue;
+      const key = path.map(String).join(".");
+      if (!(key in out)) out[key] = cleanMessage(item.msg);
     }
     return out;
   }
+}
+
+/** Pydantic prefixes custom validator messages with "Value error, ". */
+function cleanMessage(msg: string): string {
+  return msg.replace(/^Value error, /, "");
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

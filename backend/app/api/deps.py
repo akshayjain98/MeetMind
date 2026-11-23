@@ -19,6 +19,8 @@ from app.models import Project, UserProfile
 from app.repositories.profile import ProfileRepository
 from app.repositories.project import ProjectRepository
 from app.services.auth import AuthService
+from app.services.profile import ProfileService
+from app.services.project import ProjectService
 
 # ------------------------------------------------------------ app-scoped singletons
 
@@ -80,6 +82,18 @@ def get_auth_service(
 
 
 AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
+
+
+def get_profile_service(session: SessionDep) -> ProfileService:
+    return ProfileService(session)
+
+
+def get_project_service(session: SessionDep, projects: ProjectRepoDep) -> ProjectService:
+    return ProjectService(session, projects)
+
+
+ProfileServiceDep = Annotated[ProfileService, Depends(get_profile_service)]
+ProjectServiceDep = Annotated[ProjectService, Depends(get_project_service)]
 
 # ------------------------------------------------------------ authentication
 

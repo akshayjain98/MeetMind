@@ -1,3 +1,5 @@
+from collections.abc import AsyncIterator
+
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
@@ -80,3 +82,26 @@ async def test_unhandled_exception_returns_generic_500(app: FastAPI) -> None:
     assert body["error"]["code"] == "internal_error"
     assert body["error"]["request_id"]
     assert "secret internal detail" not in response.text
+
+
+async def test_oversized_body_rejected_by_content_length(client: AsyncClient) -> None:
+    payload = "x" * 1_100_000
+    response = await client.post(
+        "/api/v1/auth/login",
+        content=payload,
+        headers={"content-type": "application/json"},
+    )
+    assert response.status_code == 413
+    assert response.json()["error"]["code"] == "content_too_large"
+
+
+async def test_oversized_chunked_body_rejected(client: AsyncClient) -> None:
+    async def chunks() -> AsyncIterator[bytes]:
+        for _ in range(12):
+            yield b"x" * 100_000
+
+    response = await client.post(
+        "/api/v1/auth/login", content=chunks(), headers={"content-type": "application/json"}
+    )
+    assert response.status_code == 413
+    assert response.json()["error"]["code"] == "content_too_large"

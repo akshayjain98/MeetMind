@@ -117,7 +117,31 @@ Playwright runs a production build plus the real backend on a freshly reset `mee
 database (ports 3100/8100). `scripts/reset_db.py` refuses databases not named `*_test`/`*_e2e`.
 Locators are role-based, because hidden Activity routes remain in the DOM.
 
+### D26. Multiple projects in the API, one project per meeting
+The schema already allowed many projects per profile, and plain CRUD over them isn't the
+"multi-project intelligence" the spec excludes. Each meeting still targets exactly one selected
+project (Milestone 6), and retrieval is always filtered by that one `project_id`.
+
+### D27. PUT (full replacement) for profile and project
+Forms always hold the whole object, so PUT avoids ambiguous PATCH semantics for nested lists
+(append? replace? reorder?). Payloads are small and capped.
+
+### D28. Typed, capped JSONB sub-models
+The columns stay JSONB (flexible, no join tables), but the API validates every nested shape.
+Caps bound both payload size and prompt size: 20k characters per long text, and per-list maxima.
+
+### D29. Last write wins for concurrent edits
+There's a single user, and two tabs editing the same profile is the only conflict case. No
+optimistic locking for now. If that's ever needed, `updated_at` can serve as an `If-Match` token.
+
+### D30. Activity-aware data loading
+Forms load once, lists refetch on show, create forms reset after success, and editors are keyed
+by id (see architecture §3). These rules came from Next 16's Cache Components behavior, and the
+draft-survives-navigation rule is covered by e2e.
+
 ### Known gaps (deliberately deferred)
 - No login rate limiting / lockout. Low risk on loopback; revisit if exposure changes.
+- Deleting a project doesn't remove uploaded files from disk yet, because there are none until
+  Milestone 5, which adds that cleanup.
 - No Content-Security-Policy yet. Next's inline bootstrap scripts need a nonce setup, so it's worth
   doing once the page set stabilizes.

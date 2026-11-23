@@ -1,6 +1,6 @@
 "use client";
 
-import { usePathname, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { type ReactNode, useEffect } from "react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -14,7 +14,6 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const error = useAuthStore((s) => s.error);
   const bootstrap = useAuthStore((s) => s.bootstrap);
   const router = useRouter();
-  const pathname = usePathname();
 
   useEffect(() => {
     if (status === "idle") void bootstrap();
@@ -22,10 +21,14 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (status === "anonymous") {
-      const next = pathname === "/" ? "" : `?next=${encodeURIComponent(pathname)}`;
-      router.replace(`/login${next}`);
+      // Read the URL here instead of via usePathname(): this component wraps every page, and on
+      // dynamic routes that hook is request-time data that would force the whole shell behind
+      // Suspense during prerendering.
+      const { pathname, search } = window.location;
+      const target = `${pathname}${search}`;
+      router.replace(target === "/" ? "/login" : `/login?next=${encodeURIComponent(target)}`);
     }
-  }, [status, pathname, router]);
+  }, [status, router]);
 
   if (status === "authenticated") return <>{children}</>;
 

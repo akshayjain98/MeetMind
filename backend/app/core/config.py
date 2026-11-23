@@ -33,6 +33,9 @@ class Settings(BaseSettings):
         "http://127.0.0.1:3000",
     ]
 
+    # Cap on request bodies (bytes). JSON payloads are small; file uploads (M5) get their own limit.
+    max_request_body_bytes: int = Field(default=1_000_000, gt=0)
+
     # --- Sessions & auth ---
     # Signing key for session cookies. If unset, a random key is generated once and persisted
     # to ``<data_dir>/.secret_key`` (mode 0600) so sessions survive restarts.

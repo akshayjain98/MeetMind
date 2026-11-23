@@ -13,6 +13,8 @@ export interface AuthState {
   login(input: LoginInput): Promise<Profile>;
   register(input: RegisterInput): Promise<Profile>;
   logout(): Promise<void>;
+  /** Keep the header in sync after the profile is edited elsewhere. */
+  setProfile(profile: Profile): void;
 }
 
 export interface AuthStoreDeps {
@@ -69,6 +71,10 @@ export function createAuthStore({ api, onLoggedOut }: AuthStoreDeps) {
       const profile = await api.register(input);
       set({ status: "authenticated", profile, error: null });
       return profile;
+    },
+
+    setProfile(profile) {
+      set({ profile });
     },
 
     async logout() {

@@ -21,7 +21,7 @@ describe("toApiError", () => {
 });
 
 describe("ApiError.fieldErrors", () => {
-  it("maps body validation errors to field names, keeping the first per field", () => {
+  it("maps body validation errors to dotted paths, keeping the first per path", () => {
     const err = new ApiError({
       status: 422,
       code: "validation_error",
@@ -30,11 +30,18 @@ describe("ApiError.fieldErrors", () => {
         { loc: ["body", "username"], msg: "too short", type: "x" },
         { loc: ["body", "username"], msg: "second", type: "x" },
         { loc: ["query", "page"], msg: "ignored", type: "x" },
-        { loc: ["body"], msg: "no field", type: "x" },
+        { loc: ["body", "experience", 0, "title"], msg: "required", type: "x" },
+        { loc: ["body", "technical_skills"], msg: "Value error, duplicate skill: Go", type: "x" },
+        { loc: ["body"], msg: "whole body", type: "x" },
         "garbage",
       ],
     });
-    expect(err.fieldErrors).toEqual({ username: "too short" });
+    expect(err.fieldErrors).toEqual({
+      username: "too short",
+      "experience.0.title": "required",
+      technical_skills: "duplicate skill: Go",
+      "": "whole body",
+    });
   });
 
   it("is empty for non-validation errors", () => {

@@ -104,6 +104,20 @@ values, and 500s never leak exception text.
 | POST | `/api/v1/auth/logout` | — | clear the session cookie |
 | GET | `/api/v1/auth/me` | cookie | current profile summary |
 | POST | `/api/v1/auth/ws-ticket` | cookie | single-use WS ticket (30 s) |
+| GET | `/api/v1/profile` | cookie | full profile |
+| PUT | `/api/v1/profile` | cookie | replace editable profile fields |
+| GET | `/api/v1/projects` | cookie | list own projects (summaries) |
+| POST | `/api/v1/projects` | cookie | create (409 on duplicate name) |
+| GET | `/api/v1/projects/{id}` | cookie + owner | full project (404 if not yours) |
+| PUT | `/api/v1/projects/{id}` | cookie + owner | replace project fields |
+| DELETE | `/api/v1/projects/{id}` | cookie + owner | delete with cascade |
+
+PUT means full replacement: the forms always send the whole object, which avoids PATCH merge
+rules for nested lists. Every JSONB field has a typed Pydantic sub-model (experience entry,
+skill, communication style, feature, challenge), with length and count caps, because all of it
+ends up in LLM prompts. Blank optional strings become `null`, technologies are de-duplicated
+case-insensitively, and duplicate skills are rejected. Request bodies are capped at 1 MB by
+`MaxBodySizeMiddleware` (Content-Length or streamed count → 413).
 
 OpenAPI: `/api/v1/openapi.json` (interactive `/docs` outside production).
 
@@ -120,10 +134,16 @@ frontend/src/
     login/page.tsx         register-or-login (chosen by /auth/status)
     (app)/layout.tsx       AuthGate + AppHeader: every screen below is authenticated
     (app)/page.tsx         workflow overview
-    (app)/profile|project|meeting|answers   the four MVP screens (placeholders until M4/M6/M8)
+    (app)/profile          profile editor
+    (app)/project          project list → /project/new, /project/[projectId] editor
+    (app)/meeting|answers  placeholders until M6/M8
   components/ui/           shadcn/ui primitives (generated, owned by us)
   components/app-shell/    header + nav
   features/auth/           AuthApi (interface + HTTP impl), AuthForm, AuthGate, LoginScreen
+  features/profile|projects/  api.ts (interface + HTTP impl), form-model.ts (API ⇄ form mapping),
+                           components (screen + react-hook-form form)
+  components/forms/        FormField, FormSection, SaveBar, TagInput, server-error mapping
+  hooks/                   useLoadOnce, useUnsavedChangesWarning
   lib/api/                 schema.d.ts (generated), typed client, ApiError normalization
   stores/                  Zustand stores, created per provider (never module singletons)
 ```
@@ -150,9 +170,25 @@ needed) and runs `openapi-typescript`. `npm run api:check` fails if the committe
    Components keeps visited routes mounted as hidden `<Activity>`, so a router push would leak
    state.
 
-**Activity caveat for later milestones.** Effects of hidden routes are cleaned up and re-run on
-re-show. The live meeting screen (M6) must tie microphone/tab capture and the WebSocket to effect
-cleanup, or deliberately keep them alive across navigation.
+**Activity rules (Cache Components keeps visited routes mounted but hidden; effects re-run on
+re-show):**
+- *Editable forms* load once per instance (`useLoadOnce`), so returning to a page never overwrites
+  an unsaved draft. Verified end-to-end: drafts survive in-app navigation.
+- *Read-only lists* refetch on every show, so they stay fresh after edits elsewhere.
+- *Create forms* reset to blank after success. The hidden instance would otherwise show the
+  previous project the next time "New project" opens.
+- *Per-entity editors* are keyed by id (`key={projectId}`), so switching entities never reuses
+  state.
+- *Shell components* avoid `usePathname()` outside Suspense: on dynamic routes it's request-time
+  data, and it would fail the prerender.
+- *Live meeting (M6)* must tie mic/tab capture and the WebSocket to effect cleanup, or
+  deliberately keep them alive across navigation.
+
+**Forms.** react-hook-form, with string-based form values mapped to and from the typed API shape
+in `form-model.ts` (unit-tested). Client rules mirror the server's for instant feedback; server
+422s are mapped back onto nested fields (`experience.0.title`), and anything unmappable is listed
+in a form-level alert. A sticky save bar shows dirty state, with discard and save, and
+`beforeunload` guards tab close.
 
 **Security headers.** `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: same-origin`,
 `Permissions-Policy` granting only `microphone` and `display-capture` to self. No `X-Powered-By`.
@@ -285,8 +321,8 @@ Structured JSON logs with `request_id` and `meeting_id` context. Answer latency 
 |---|---|---|
 | 1 | Architecture & database design | ✅ done |
 | 2 | Backend foundation (app factory, DI, logging, errors, auth, health) | ✅ done |
-| 3 | Frontend foundation (Next.js, Tailwind, shadcn/ui, Zustand, API client) | ✅ done — awaiting review |
-| 4 | Profile & project management (REST + screens) | |
+| 3 | Frontend foundation (Next.js, Tailwind, shadcn/ui, Zustand, API client) | ✅ done |
+| 4 | Profile & project management (REST + screens) | ✅ done — awaiting review |
 | 5 | RAG (upload, extraction, chunking, embeddings, Chroma, retrieval) | |
 | 6 | Audio capture & binary WS streaming | |
 | 7 | Transcription (partial/final, timestamps, sources) | |

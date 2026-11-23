@@ -1,11 +1,11 @@
 import { expect, test } from "@playwright/test";
 
-const ACCOUNT = { username: "alice", fullName: "Alice Doe", password: "correct horse battery" };
+import { ACCOUNT, visibleLabel } from "./helpers";
 
-// Hidden <Activity> routes stay in the DOM, so stick to role-based locators (they skip hidden
-// elements) or filter by visibility explicitly.
-const passwordField = (page: import("@playwright/test").Page) =>
-  page.getByLabel("Password").filter({ visible: true });
+const passwordField = (page: import("@playwright/test").Page) => visibleLabel(page, "Password");
+
+// Files run alphabetically on one worker against a freshly reset database, so this "first run"
+// test sees no account yet. Other specs use signIn(), which works either way.
 
 test("first run: register, navigate, sign out, sign back in", async ({ page, context }) => {
   await test.step("unauthenticated deep link redirects to login with next", async () => {

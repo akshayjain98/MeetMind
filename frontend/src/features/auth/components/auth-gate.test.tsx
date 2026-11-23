@@ -8,10 +8,7 @@ import { PROFILE, fakeAuthApi } from "@/test/fake-auth-api";
 import { AuthGate } from "./auth-gate";
 
 const replace = vi.fn();
-vi.mock("next/navigation", () => ({
-  useRouter: () => ({ replace }),
-  usePathname: () => "/project",
-}));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ replace }) }));
 
 function renderGate(api = fakeAuthApi()) {
   const store = createAuthStore({ api, onLoggedOut: vi.fn() });
@@ -25,7 +22,10 @@ function renderGate(api = fakeAuthApi()) {
 }
 
 describe("AuthGate", () => {
-  beforeEach(() => replace.mockReset());
+  beforeEach(() => {
+    replace.mockReset();
+    window.history.pushState({}, "", "/project?tab=docs");
+  });
 
   it("renders children for an authenticated session", async () => {
     renderGate(fakeAuthApi({ me: vi.fn(async () => PROFILE) }));
@@ -35,7 +35,7 @@ describe("AuthGate", () => {
 
   it("redirects anonymous users to login, preserving the target", async () => {
     renderGate();
-    await waitFor(() => expect(replace).toHaveBeenCalledWith("/login?next=%2Fproject"));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/login?next=%2Fproject%3Ftab%3Ddocs"));
     expect(screen.queryByText("secret content")).not.toBeInTheDocument();
   });
 
