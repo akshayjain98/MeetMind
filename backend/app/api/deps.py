@@ -20,11 +20,14 @@ from app.providers.embeddings import EmbeddingProvider
 from app.rag.hooks import RagKnowledgeHooks
 from app.rag.retriever import Retriever
 from app.rag.worker import IngestionWorker
+from app.realtime.registry import SessionRegistry
 from app.repositories.document import DocumentRepository
+from app.repositories.meeting import MeetingRepository
 from app.repositories.profile import ProfileRepository
 from app.repositories.project import ProjectRepository
 from app.services.auth import AuthService
 from app.services.documents import DocumentService
+from app.services.meeting import MeetingService
 from app.services.profile import ProfileService
 from app.services.project import ProjectService
 from app.storage.files import LocalFileStorage
@@ -65,6 +68,11 @@ def get_file_storage(request: Request) -> LocalFileStorage:
 def get_ingestion_worker(request: Request) -> IngestionWorker:
     worker: IngestionWorker = request.app.state.ingestion_worker
     return worker
+
+
+def get_session_registry(request: Request) -> SessionRegistry:
+    registry: SessionRegistry = request.app.state.session_registry
+    return registry
 
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
@@ -137,6 +145,12 @@ def get_document_service(
     )
 
 
+def get_meeting_service(
+    session: SessionDep, registry: Annotated[SessionRegistry, Depends(get_session_registry)]
+) -> MeetingService:
+    return MeetingService(session, MeetingRepository(session), registry)
+
+
 def get_retriever(session: SessionDep, embedder: EmbedderDep) -> Retriever:
     return Retriever(session, embedder)
 
@@ -145,6 +159,7 @@ ProfileServiceDep = Annotated[ProfileService, Depends(get_profile_service)]
 ProjectServiceDep = Annotated[ProjectService, Depends(get_project_service)]
 DocumentServiceDep = Annotated[DocumentService, Depends(get_document_service)]
 RetrieverDep = Annotated[Retriever, Depends(get_retriever)]
+MeetingServiceDep = Annotated[MeetingService, Depends(get_meeting_service)]
 
 # ------------------------------------------------------------ authentication
 

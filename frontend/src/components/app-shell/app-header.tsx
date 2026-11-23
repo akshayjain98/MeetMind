@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { Suspense } from "react";
 
 import { Button } from "@/components/ui/button";
+import { LiveIndicator } from "@/features/meeting/components/live-indicator";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/stores/auth-store-provider";
 
@@ -34,6 +35,7 @@ export function AppHeader() {
           </Suspense>
         </nav>
         <div className="ml-auto flex items-center gap-3">
+          <LiveIndicator />
           <span className="text-muted-foreground hidden text-sm sm:inline">{profile?.full_name}</span>
           <Button variant="ghost" size="sm" onClick={() => void logout()}>
             <LogOutIcon aria-hidden />

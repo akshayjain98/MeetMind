@@ -116,6 +116,11 @@ values, and 500s never leak exception text.
 | POST | `/api/v1/projects/{id}/documents/{doc}/reprocess` | cookie + owner | re-run ingestion (202) |
 | DELETE | `/api/v1/projects/{id}/documents/{doc}` | cookie + owner | delete file, chunks, vectors |
 | POST | `/api/v1/projects/{id}/search` | cookie + owner | semantic search `{query, k}` |
+| POST | `/api/v1/projects/{id}/meetings` | cookie + owner | create a meeting (`created`) |
+| GET | `/api/v1/projects/{id}/meetings` | cookie + owner | list meetings, newest first |
+| GET | `/api/v1/meetings/{id}` | cookie + owner | one meeting |
+| POST | `/api/v1/meetings/{id}/end` | cookie + owner | end (idempotent; closes any live socket) |
+| WS | `/api/v1/ws/meetings/{id}?ticket=` | ticket + Origin | live audio (protocol below) |
 
 PUT means full replacement: the forms always send the whole object, which avoids PATCH merge
 rules for nested lists. Every JSONB field has a typed Pydantic sub-model (experience entry,
@@ -188,8 +193,8 @@ re-show):**
   state.
 - *Shell components* avoid `usePathname()` outside Suspense: on dynamic routes it's request-time
   data, and it would fail the prerender.
-- *Live meeting (M6)* must tie mic/tab capture and the WebSocket to effect cleanup, or
-  deliberately keep them alive across navigation.
+- *Live meeting (M6)* deliberately keeps capture alive across navigation: the controller lives in a
+  store above the routes, not in the page's effects.
 
 **Forms.** react-hook-form, with string-based form values mapped to and from the typed API shape
 in `form-model.ts` (unit-tested). Client rules mirror the server's for instant feedback; server
@@ -302,16 +307,64 @@ sequenceDiagram
   G->>DB: persist ai_answer
 ```
 
-### WebSocket protocol (draft, finalized in the audio milestone)
+### WebSocket protocol (v1, implemented in M6: `backend/app/realtime/protocol.py`)
 
-`/ws/meetings/{meeting_id}?ticket=…`
+`/api/v1/ws/meetings/{meeting_id}?ticket=…`. The browser connects straight to the backend
+(`NEXT_PUBLIC_MEETMIND_WS_URL`); the single-use ticket replaces the cookie.
 
-- **Client → server, binary:** `[u8 source (0=mic, 1=tab)][u32 seq][PCM16LE mono 16 kHz]`, ~40–100 ms frames.
-  Each source is a separate STT stream; sources are never mixed.
-- **Client → server, JSON:** `start`, `source.paused` / `source.resumed`, `answer.cancel`, `end`.
-- **Server → client, JSON:** `transcript.partial`, `transcript.final`, `question.detected`,
-  `answer.started`, `answer.delta`, `answer.completed`, `answer.cancelled`, `answer.failed`, `error`.
-  All events are Pydantic models and carry `meeting_id` and timestamps.
+- **Binary audio frames (client → server):** a 12-byte little-endian header
+  `u8 version=1 | u8 source (0 mic, 1 tab) | u16 flags | u32 seq | u32 timestamp_ms`, followed by
+  PCM16LE mono 16 kHz samples. Frames are 100 ms (3,200 bytes) and capped at 1 s.
+  - Sequence numbers are per source; gaps and reordering are counted.
+  - `timestamp_ms` uses a shared capture clock, so mic and tab line up.
+  - The header layout is pinned by identical test vectors in Python and TypeScript.
+- **Control (JSON):**
+  - `start {sources}` must come first, within 10 s.
+  - `source_state {source, state: active|muted|ended}`, `stop`, and `ping` (every 10 s).
+- **Server events:**
+  - `ready`, `audio_stats` (1 Hz, per source: frames, seconds, gaps, out-of-order, level dBFS,
+    receiving).
+  - `pong`, `error {code, message}`, and `meeting_ended`.
+- **Limits:**
+  - Per-source token bucket: 2× real time sustained, 4 s burst, then close 4429.
+  - 30 s idle timeout (close 4408), and 4 KB control messages.
+- **Close codes:** 1000 normal · 1008 auth/origin · 4400 protocol · 4404 meeting not found (also
+  someone else's meeting) · 4408 idle · 4409 replaced · 4410 meeting ended · 4429 rate limited.
+- **Lifecycle:**
+  - The first `start` moves the meeting `created → live` and sets `started_at`.
+  - A disconnect leaves it live, so the client can reconnect.
+  - `stop` (or REST `end`) moves it to `ended`; an ended meeting refuses new connections.
+  - One connection per meeting: a newer one takes over (4409 to the old one).
+- **Audio consumers:** `AudioConsumer.on_start / on_audio / on_source_state / on_stop`, created
+  per meeting by `app.state.audio_consumer_factory`. Speech-to-text plugs in here in M7. A failing
+  consumer is logged and reported as an `error` event without killing the connection.
+
+### Browser audio capture (M6: `frontend/src/features/meeting/`)
+
+```
+getDisplayMedia (tab, interviewer) ─┐            one AudioContext per source
+getUserMedia   (mic, you)          ─┴─► MediaStreamSource → AudioWorklet (mono Float32 chunks)
+      → StreamingResampler (→16 kHz, box-filter anti-alias) → PCM16 → Framer (100 ms)
+      → encodeAudioFrame → WebSocket
+```
+
+- **Sources stay separate end to end;** they are never mixed. The mic uses echo cancellation and
+  noise suppression; tab audio uses neither. Headphones are recommended.
+- **Acquisition order:** the tab first, because `getDisplayMedia` needs the click's user
+  activation; then the mic; then the meeting record; then the socket. If any requested source
+  fails, nothing is created and all media is released.
+- **Interruptions:**
+  - Permission denied, no device and device busy map to specific, actionable messages.
+  - A tab shared without audio is detected and explained.
+  - "Stop sharing" or an unplugged device marks the source `ended`, tells the server, and offers
+    Reshare/Retry.
+  - Muted tracks are reported.
+  - Unexpected socket drops reconnect with backoff and a fresh ticket (max 8 tries). Frames are
+    dropped and counted meanwhile.
+  - Terminal close codes don't reconnect.
+- **Navigation:** the `LiveMeetingController` (plain TS) lives in a Zustand store provided by the
+  authenticated layout, above the routes. Capture keeps running when the user visits another
+  screen, and a header indicator links back. `beforeunload` warns while live.
 
 ### Question detection
 

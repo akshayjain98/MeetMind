@@ -27,7 +27,23 @@ export default defineConfig({
     baseURL: FRONTEND_URL,
     trace: "retain-on-failure",
   },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  projects: [
+    {
+      name: "chromium",
+      use: {
+        ...devices["Desktop Chrome"],
+        // Fake microphone (a beep) and auto-accepted tab capture, so the real audio pipeline runs.
+        permissions: ["microphone"],
+        launchOptions: {
+          args: [
+            "--use-fake-ui-for-media-stream",
+            "--use-fake-device-for-media-stream",
+            "--auto-accept-this-tab-capture",
+          ],
+        },
+      },
+    },
+  ],
   webServer: [
     {
       name: "backend",
@@ -57,7 +73,11 @@ export default defineConfig({
       reuseExistingServer: false,
       timeout: 180_000,
       // Rewrites are resolved at build time, so the backend URL must be set for the build too.
-      env: { MEETMIND_BACKEND_URL: BACKEND_URL },
+      env: {
+        MEETMIND_BACKEND_URL: BACKEND_URL,
+        // The meeting WebSocket connects to the backend directly (baked in at build time).
+        NEXT_PUBLIC_MEETMIND_WS_URL: `ws://127.0.0.1:${BACKEND_PORT}`,
+      },
     },
   ],
 });

@@ -38,6 +38,10 @@ npm run dev        # http://localhost:3000, proxies /api/* to the backend on :80
 
 On first visit you'll be asked to create the local account.
 
+Live meetings need Chrome or Edge for tab-audio capture. Open MeetMind on `http://localhost:3000`:
+microphone and tab capture require a secure context, and `localhost` counts as one. Use headphones so
+your microphone doesn't pick up the interviewer.
+
 ## Checks
 
 ```bash

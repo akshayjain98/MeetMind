@@ -176,9 +176,50 @@ Next 16 buffers bodies when a proxy is active and silently truncates past 10 MB 
 matcher skips `/api`, but an e2e test uploads 12 MB through the real proxy and checks the size,
 so a future matcher change can't silently corrupt uploads.
 
+### D37. Browser → backend WebSocket directly, not via the Next proxy
+The ticket authenticates the socket, so it doesn't need the cookie or the same origin. A direct
+connection avoids depending on Next's handling of WS upgrades on rewrites. The backend still
+enforces Origin. The URL comes from `NEXT_PUBLIC_MEETMIND_WS_URL`, falling back to this host
+on port 8000.
+
+### D38. Resample in TypeScript on the main thread, not in the worklet or via AudioContext rate
+Two other options were rejected. `AudioContext({sampleRate: 16000})` fails in Firefox when connected
+to a 48 kHz MediaStream. Logic inside the worklet can't be unit-tested or shared. The worklet only
+downmixes and batches; the resampler, PCM conversion and framing are pure, tested TS (about 32k
+samples/s, which is negligible).
+
+### D39. 100 ms frames with a 12-byte header
+That's 10 messages per second per source: low overhead and latency well under typical STT
+endpointing. Sequence numbers plus a shared capture clock let the server detect loss and align
+the two sources for the transcript timeline (M7).
+
+### D40. One live connection per meeting; newest wins
+A reconnect after a network blip often arrives before the server notices the old socket died.
+Takeover (4409 to the old one) makes reconnects reliable, and a stale tab can't hijack the meeting
+silently because it's told and stops.
+
+### D41. Disconnect ≠ end
+A dropped connection leaves the meeting `live` for reconnect. Ending is explicit (stop message or
+REST). A meeting left live by a crashed browser can be ended later; auto-ending stale meetings can
+come with the meeting history UI (M8).
+
+### D42. Capture controller outside React
+Cache Components cleans up hidden routes' effects. Capture tied to the meeting page would stop
+whenever the user glanced at another screen. The controller and its store sit in the authenticated
+layout instead; React only renders snapshots.
+
+### D43. Real-browser e2e for audio
+Chromium's fake media flags (`--use-fake-device-for-media-stream`, `--auto-accept-this-tab-capture`)
+run the real getUserMedia/getDisplayMedia → AudioWorklet → resampler → WebSocket → backend path in
+CI, asserting server-confirmed audio and a moving level meter.
+
 ### Known gaps (deliberately deferred)
 - No login rate limiting / lockout. Low risk on loopback; revisit if exposure changes.
 - No OCR: scanned PDFs fail with "No text could be extracted".
+- Audio produced while reconnecting is dropped (counted), not buffered and replayed.
+- Tab audio capture needs Chromium (Chrome/Edge). Firefox and Safari can't share tab audio, so
+  only the mic works there.
+- Meetings left `live` by a crashed browser stay live until ended manually.
 - If a project is deleted while one of its documents is mid-indexing, a few vectors may be
   written after the cleanup. They're unreachable, because retrieval re-checks Postgres, but they
   take space until the next model change prunes the collection.

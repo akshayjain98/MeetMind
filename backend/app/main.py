@@ -30,6 +30,7 @@ from app.db.session import create_engine, create_session_factory
 from app.providers.embeddings import build_embedding_provider
 from app.rag.indexer import ChunkingConfig, KnowledgeIndexer
 from app.rag.worker import IngestionWorker
+from app.realtime.registry import SessionRegistry
 from app.storage.files import LocalFileStorage
 
 logger = get_logger(__name__)
@@ -85,6 +86,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.ws_tickets = WebSocketTicketStore(settings.ws_ticket_ttl_seconds)
     app.state.file_storage = LocalFileStorage(settings.data_dir)
+    app.state.session_registry = SessionRegistry()
+    # Live audio consumers per meeting. None yet: speech-to-text plugs in here in Milestone 7.
+    app.state.audio_consumer_factory = lambda meeting_id: []
 
     register_error_handlers(app)
 
