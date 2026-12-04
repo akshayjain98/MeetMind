@@ -172,6 +172,35 @@ async def test_empty_or_failed_transcripts_are_discarded(
     assert errors[0]["code"] == "transcription_failed"
 
 
+async def test_a_failed_save_loses_one_utterance_not_the_worker(
+    engine: AsyncEngine, factory: async_sessionmaker[AsyncSession]
+) -> None:
+    meeting_id = await make_meeting(engine)
+    emitted = Emitted()
+    consumer = TranscriptionConsumer(
+        meeting_id, emitted, FakeTranscriber(), factory, partials=False
+    )
+    await consumer.on_start(meeting_id, [AudioSource.TAB])
+    persist, calls = consumer._persist, 0
+
+    async def flaky_persist(*args: Any, **kwargs: Any) -> TranscriptSegment:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise ConnectionError("connection lost")
+        return await persist(*args, **kwargs)
+
+    consumer._persist = flaky_persist  # type: ignore[method-assign]
+    tab = FrameFeed(AudioSource.TAB)
+    for _ in range(2):
+        await feed(consumer, tab.frames(SPEECH, 10) + tab.frames(SILENCE, 10))
+    await consumer.on_stop(ended=True)
+
+    assert len(emitted.of("transcript_discard")) == 1
+    assert len(emitted.of("transcript_final")) == 1  # the worker survived the first failure
+    assert [e["code"] for e in emitted.of("error")] == ["transcription_failed"]
+
+
 async def test_stop_flushes_speech_in_progress_and_sequence_continues(
     engine: AsyncEngine, factory: async_sessionmaker[AsyncSession]
 ) -> None:

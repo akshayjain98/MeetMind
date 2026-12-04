@@ -236,7 +236,7 @@
       },
       "CommunicationStyle": {
         "additionalProperties": false,
-        "description": "How suggested answers should sound. Consumed by answer generation (Milestone 8).",
+        "description": "How suggested answers should sound. Consumed by answer generation.",
         "properties": {
           "answer_length": {
             "default": "brief",

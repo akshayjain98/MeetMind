@@ -32,6 +32,7 @@ export class FakeStream {
 export class FakeSocket implements SocketLike {
   binaryType: BinaryType = "blob";
   readyState = 0;
+  bufferedAmount = 0;
   sent: (string | ArrayBuffer)[] = [];
   onopen: ((ev: Event) => unknown) | null = null;
   onmessage: ((ev: MessageEvent) => unknown) | null = null;

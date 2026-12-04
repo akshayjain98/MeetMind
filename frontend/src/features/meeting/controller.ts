@@ -45,6 +45,7 @@ type ServerEvent =
 export interface SocketLike {
   binaryType: BinaryType;
   readonly readyState: number;
+  readonly bufferedAmount: number;
   send(data: string | ArrayBuffer): void;
   close(code?: number, reason?: string): void;
   onopen: ((ev: Event) => unknown) | null;
@@ -112,6 +113,13 @@ const READY_TIMEOUT_MS = 10_000;
 const STOP_TIMEOUT_MS = 3_000;
 const PING_INTERVAL_MS = 10_000;
 const MAX_RECONNECTS = 8;
+/**
+ * Send-buffer cap (~2 s of one source's 32 KB/s PCM). When the network stalls without closing,
+ * the browser queues every frame and flushes them at once on recovery; the server's per-source
+ * rate limit (4 s burst, protocol.py) would close the meeting with 4429. Dropping audio past this
+ * cap loses a stretch the stall already made stale, instead of the whole meeting.
+ */
+const MAX_BUFFERED_BYTES = 64 * 1024;
 
 const emptySource = (): SourceView => ({
   enabled: false,
@@ -439,7 +447,12 @@ export class LiveMeetingController {
       onFrame: (frame) => {
         this.patchSource(source, { levelDbfs: frame.levelDbfs });
         const seq = this.seq[source]++;
-        if (this.socket && this.socketReady && this.socket.readyState === OPEN) {
+        if (
+          this.socket &&
+          this.socketReady &&
+          this.socket.readyState === OPEN &&
+          this.socket.bufferedAmount <= MAX_BUFFERED_BYTES
+        ) {
           this.socket.send(encodeAudioFrame(source, seq, frame.timestampMs, frame.pcm));
         } else {
           this.update({ droppedFrames: this.snapshot.droppedFrames + 1 });

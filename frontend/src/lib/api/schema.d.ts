@@ -474,7 +474,7 @@ export interface components {
         };
         /**
          * CommunicationStyle
-         * @description How suggested answers should sound. Consumed by answer generation (Milestone 8).
+         * @description How suggested answers should sound. Consumed by answer generation.
          */
         CommunicationStyle: {
             /**

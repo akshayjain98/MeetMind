@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.copilot.answerer import AnswerGenerator
@@ -107,6 +107,18 @@ class Copilot:
             ).first()
             if row is not None:
                 self._context = build_context(row[1], row[0])
+            # A connection that died mid-answer can leave rows STREAMING forever. Nothing streams
+            # for this meeting except through this connection (a previous one is being replaced
+            # and cancels its own answer), so close them out.
+            await db.execute(
+                update(AIAnswer)
+                .where(
+                    AIAnswer.meeting_id == self._meeting_id,
+                    AIAnswer.status == AnswerStatus.STREAMING,
+                )
+                .values(status=AnswerStatus.CANCELLED, completed_at=datetime.now(UTC))
+            )
+            await db.commit()
             # Resume after a reconnect: recent conversation and answers.
             segments = (
                 await db.scalars(
@@ -125,6 +137,11 @@ class Copilot:
                     .limit(20)
                 )
             ).all()
+        if answers:
+            self._last_answer_id = answers[0].id
+        # Only a delivered answer makes a repeat redundant: a failed or cancelled one
+        # leaves the question open, so asking again should produce a new answer.
+        answers = [a for a in answers if a.status == AnswerStatus.COMPLETED]
         now_wall, now = datetime.now(UTC), self._clock()
         self._recent = [
             _Recent(
@@ -135,8 +152,6 @@ class Copilot:
             )
             for a in reversed(answers)
         ]
-        if answers:
-            self._last_answer_id = answers[0].id
 
     async def on_audio(self, frame: AudioFrame) -> None:
         return None
@@ -279,14 +294,18 @@ class Copilot:
         try:
             result = await self._generator.generate(self._context, history, question, on_delta)
         except asyncio.CancelledError:
-            await self._finish(answer_id, AnswerStatus.CANCELLED, text="".join(parts).strip())
+            await self._finish_shielded(
+                answer_id, AnswerStatus.CANCELLED, text="".join(parts).strip()
+            )
             raise
         except LLMError as exc:
-            await self._finish(answer_id, AnswerStatus.FAILED, text="".join(parts), error=str(exc))
+            await self._finish_shielded(
+                answer_id, AnswerStatus.FAILED, text="".join(parts), error=str(exc)
+            )
             return
         except Exception:
             self._log.exception("answer_generation_failed")
-            await self._finish(
+            await self._finish_shielded(
                 answer_id,
                 AnswerStatus.FAILED,
                 text="".join(parts),
@@ -296,7 +315,7 @@ class Copilot:
         finally:
             if self._active is not None and self._active.answer_id == answer_id:
                 self._active = None
-        await self._finish(
+        await self._finish_shielded(
             answer_id,
             AnswerStatus.COMPLETED,
             text=result.text,
@@ -305,6 +324,26 @@ class Copilot:
             first_token_ms=result.first_token_ms,
             total_ms=result.total_ms,
         )
+
+    async def _finish_shielded(
+        self, answer_id: uuid.UUID, status: AnswerStatus, **kwargs: Any
+    ) -> None:
+        """Record the answer's final state even if cancelled again meanwhile.
+
+        A second cancel (a new question, the user's dismiss, or stop) landing mid-write
+        would otherwise leave the row STREAMING with no closing event. Cancellation is
+        re-raised once the write is done.
+        """
+        write = asyncio.create_task(self._finish(answer_id, status, **kwargs))
+        cancelled = False
+        while not write.done():
+            try:
+                await asyncio.shield(write)
+            except asyncio.CancelledError:
+                cancelled = True
+        write.result()  # surface a failed write
+        if cancelled:
+            raise asyncio.CancelledError
 
     async def _finish(
         self,
@@ -318,6 +357,9 @@ class Copilot:
         total_ms: int | None = None,
         error: str | None = None,
     ) -> None:
+        if status != AnswerStatus.COMPLETED:
+            # The question is still open: a repeat should get a fresh answer, not "duplicate".
+            self._recent = [r for r in self._recent if r.answer_id != answer_id]
         async with self._session_factory() as db:
             answer = await db.get(AIAnswer, answer_id)
             if answer is None:

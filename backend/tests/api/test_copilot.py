@@ -2,7 +2,7 @@
 
 import asyncio
 import uuid
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 import pytest
@@ -22,11 +22,27 @@ from app.models import (
     TranscriptSegment,
     UserProfile,
 )
+from app.providers.llm import LLMError
 from app.providers.llm.fake import FakeLLM
 from app.rag.retriever import RetrievedChunk
 from app.realtime.protocol import AnswerCancelMessage
 
 pytestmark = pytest.mark.integration
+
+
+class FailOnceLLM(FakeLLM):
+    """Streams fail the first time (e.g. a provider 503), then work."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.failures = 1
+
+    async def stream_text(self, *, system: str, prompt: str) -> AsyncIterator[str]:
+        if self.failures:
+            self.failures -= 1
+            raise LLMError("Provider unavailable (HTTP 503).")
+        async for chunk in super().stream_text(system=system, prompt=prompt):
+            yield chunk
 
 
 class Emitted:
@@ -96,8 +112,7 @@ class Rig:
             return list((await db.scalars(select(AIAnswer).order_by(AIAnswer.created_at))).all())
 
 
-@pytest.fixture
-async def rig(engine: AsyncEngine, clean_db: None) -> Rig:
+async def make_rig(engine: AsyncEngine, llm: FakeLLM) -> Rig:
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory() as db:
         meeting = Meeting(
@@ -109,9 +124,14 @@ async def rig(engine: AsyncEngine, clean_db: None) -> Rig:
         )
         db.add(meeting)
         await db.commit()
-    rig = Rig(factory, meeting.id, FakeLLM())
+    rig = Rig(factory, meeting.id, llm)
     await rig.copilot.on_start(meeting.id, [AudioSource.TAB, AudioSource.MICROPHONE])
     return rig
+
+
+@pytest.fixture
+async def rig(engine: AsyncEngine, clean_db: None) -> Rig:
+    return await make_rig(engine, FakeLLM())
 
 
 async def test_question_gets_a_streamed_persisted_answer(rig: Rig) -> None:
@@ -244,3 +264,78 @@ async def test_reconnect_remembers_recent_answers(rig: Rig) -> None:
     await wait_for(lambda: bool(second.emitted.of("question_duplicate")))
     # History was reloaded too.
     assert "Interviewer: How did you build the ledger?" in second.llm.json_calls[0]
+
+
+async def test_a_failed_answer_does_not_block_asking_again(
+    engine: AsyncEngine, clean_db: None
+) -> None:
+    rig = await make_rig(engine, FailOnceLLM())
+    await rig.say("How did you build the ledger?")
+    await wait_for(lambda: bool(rig.emitted.of("answer_failed")))
+    await rig.say("How did you build the ledger?")
+    await wait_for(lambda: bool(rig.emitted.of("answer_completed")))
+    assert rig.emitted.of("question_duplicate") == []
+    assert [a.status for a in await rig.answers()] == [
+        AnswerStatus.FAILED,
+        AnswerStatus.COMPLETED,
+    ]
+
+
+async def test_a_dismissed_answer_does_not_block_asking_again(rig: Rig) -> None:
+    rig.llm._delay = 0.05
+    await rig.say("How did you build the ledger?")
+    await wait_for(lambda: bool(rig.emitted.of("answer_delta")))
+    answer_id = uuid.UUID(rig.emitted.of("answer_started")[0]["answer"]["id"])
+    await rig.copilot.on_control(AnswerCancelMessage(type="answer_cancel", answer_id=answer_id))
+    await wait_for(lambda: bool(rig.emitted.of("answer_cancelled")))
+    rig.llm._delay = 0.0
+    await rig.say("How did you build the ledger?")
+    await wait_for(lambda: bool(rig.emitted.of("answer_completed")))
+    assert rig.emitted.of("question_duplicate") == []
+
+
+async def test_cancel_then_stop_still_records_the_cancellation(rig: Rig) -> None:
+    rig.llm._delay = 0.05
+    await rig.say("How did you build the ledger?")
+    await wait_for(lambda: bool(rig.emitted.of("answer_delta")))
+    answer_id = uuid.UUID(rig.emitted.of("answer_started")[0]["answer"]["id"])
+    # The dismiss and the disconnect land together: the second cancel hits the first's DB write.
+    await rig.copilot.on_control(AnswerCancelMessage(type="answer_cancel", answer_id=answer_id))
+    await asyncio.sleep(0)
+    await rig.copilot.on_stop(ended=True)
+    [answer] = await rig.answers()
+    assert answer.status is AnswerStatus.CANCELLED
+    assert len(rig.emitted.of("answer_cancelled")) == 1
+
+
+async def test_reconnect_closes_out_orphaned_and_failed_answers(rig: Rig) -> None:
+    await rig.say("How did you build the ledger?")
+    await wait_for(lambda: bool(rig.emitted.of("answer_completed")))
+    async with rig.factory() as db:
+        # A crash mid-answer left one STREAMING; another failed.
+        for question, status in [
+            ("What was the hardest bug?", AnswerStatus.STREAMING),
+            ("How did you test it?", AnswerStatus.FAILED),
+        ]:
+            db.add(
+                AIAnswer(
+                    meeting_id=rig.meeting_id,
+                    question_text=question,
+                    question_hash=question,
+                    status=status,
+                    llm_provider="fake",
+                    llm_model="fake:v1",
+                )
+            )
+        await db.commit()
+
+    second = Rig(rig.factory, rig.meeting_id, FakeLLM())
+    second.sequence = rig.sequence
+    await second.copilot.on_start(rig.meeting_id, [AudioSource.TAB])
+    statuses = {a.question_text: a.status for a in await second.answers()}
+    assert statuses["What was the hardest bug?"] is AnswerStatus.CANCELLED
+
+    await second.say("How did you test it?")  # failed before: answered now
+    await wait_for(lambda: bool(second.emitted.of("answer_completed")))
+    await second.say("How did you build the ledger?")  # completed before: still a duplicate
+    await wait_for(lambda: bool(second.emitted.of("question_duplicate")))

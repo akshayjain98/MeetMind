@@ -203,7 +203,14 @@ class TranscriptionConsumer:
             if not transcript.text:
                 await self._emit({"type": "transcript_discard", "utterance_id": event.utterance_id})
                 continue
-            segment = await self._persist(source, event, transcript.text, transcript.language)
+            try:
+                segment = await self._persist(source, event, transcript.text, transcript.language)
+            except Exception:
+                # A DB blip loses this utterance, not the rest of the meeting.
+                self._log.exception("stt_persist_failed")
+                await self._report_error("Couldn't save part of the transcript.")
+                await self._emit({"type": "transcript_discard", "utterance_id": event.utterance_id})
+                continue
             await self._emit(
                 {
                     "type": "transcript_final",

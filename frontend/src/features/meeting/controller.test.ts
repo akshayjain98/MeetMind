@@ -111,6 +111,24 @@ describe("LiveMeetingController start", () => {
 });
 
 describe("LiveMeetingController during a meeting", () => {
+  it("drops frames instead of queueing them while the socket is backed up", async () => {
+    const t = setup();
+    const socket = await startLive(t);
+    const frame = () =>
+      t.pipelines[0]!.events.onFrame({ pcm: new Int16Array(10), timestampMs: 0, levelDbfs: -30 });
+    const sentBefore = socket.sent.length;
+
+    socket.bufferedAmount = 1024 * 1024; // network stalled: frames piling up in the browser
+    frame();
+    expect(socket.sent).toHaveLength(sentBefore);
+    expect(t.latest().droppedFrames).toBe(1);
+
+    socket.bufferedAmount = 0; // drained: sending resumes
+    frame();
+    expect(socket.sent).toHaveLength(sentBefore + 1);
+    expect(t.latest()).toMatchObject({ phase: "live", droppedFrames: 1 });
+  });
+
   it("reconnects with a fresh ticket after an unexpected drop, dropping frames meanwhile", async () => {
     vi.useFakeTimers();
     const t = setup();
