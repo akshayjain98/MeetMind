@@ -18,6 +18,7 @@ class AnswerRead(BaseModel):
     missing_information: list[str]
     evidence: list[dict[str, Any]]
     parent_answer_id: uuid.UUID | None
+    prepared_answer_id: uuid.UUID | None
     trigger_segment_id: uuid.UUID | None
     llm_model: str | None
     first_token_ms: int | None

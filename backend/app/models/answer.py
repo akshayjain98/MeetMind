@@ -35,6 +35,10 @@ class AIAnswer(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     parent_answer_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("ai_answers.id", ondelete="SET NULL")
     )
+    # Set when the answer was served from the interview prep list instead of generated live.
+    prepared_answer_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("prepared_answers.id", ondelete="SET NULL")
+    )
     question_text: Mapped[str] = mapped_column(Text)
     question_hash: Mapped[str] = mapped_column(String(64))
     status: Mapped[AnswerStatus] = mapped_column(

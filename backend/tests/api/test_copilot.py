@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.copilot.answerer import AnswerGenerator
-from app.copilot.copilot import Copilot
+from app.copilot.copilot import Copilot, MatchPrepared
 from app.copilot.detector import QuestionDetector
 from app.copilot.prompts import Detection
 from app.models import (
@@ -19,11 +19,17 @@ from app.models import (
     AnswerStatus,
     AudioSource,
     Meeting,
+    PreparedAnswer,
+    PreparedOrigin,
+    PreparedStatus,
     Project,
     SpeakerRole,
     TranscriptSegment,
     UserProfile,
 )
+from app.prep.matcher import PreparedMatcher
+from app.providers.embeddings.cache import CachedQueryEmbedder
+from app.providers.embeddings.hashing import HashingEmbeddingProvider
 from app.providers.llm import LLMError
 from app.providers.llm.fake import FakeLLM, T
 from app.rag.retriever import RetrievedChunk
@@ -93,7 +99,11 @@ async def wait_for(condition: Callable[[], bool], wait_s: float = 3.0) -> None:
 
 class Rig:
     def __init__(
-        self, factory: async_sessionmaker[AsyncSession], meeting_id: uuid.UUID, llm: FakeLLM
+        self,
+        factory: async_sessionmaker[AsyncSession],
+        meeting_id: uuid.UUID,
+        llm: FakeLLM,
+        match_prepared: MatchPrepared | None = None,
     ) -> None:
         self.factory = factory
         self.meeting_id = meeting_id
@@ -114,6 +124,7 @@ class Rig:
             AnswerGenerator(llm, retrieve),
             llm_model_id=llm.model_id,
             turn_gap_ms=80,
+            match_prepared=match_prepared,
         )
 
     async def say(
@@ -146,7 +157,9 @@ class Rig:
             return list((await db.scalars(select(AIAnswer).order_by(AIAnswer.created_at))).all())
 
 
-async def make_rig(engine: AsyncEngine, llm: FakeLLM) -> Rig:
+async def make_rig(
+    engine: AsyncEngine, llm: FakeLLM, *, embedder: HashingEmbeddingProvider | None = None
+) -> Rig:
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory() as db:
         meeting = Meeting(
@@ -158,7 +171,12 @@ async def make_rig(engine: AsyncEngine, llm: FakeLLM) -> Rig:
         )
         db.add(meeting)
         await db.commit()
-    rig = Rig(factory, meeting.id, llm)
+    matcher = (
+        PreparedMatcher(factory, CachedQueryEmbedder(embedder), min_score=0.87)
+        if embedder is not None
+        else None
+    )
+    rig = Rig(factory, meeting.id, llm, matcher.match if matcher else None)
     await rig.copilot.on_start(meeting.id, [AudioSource.TAB, AudioSource.MICROPHONE])
     return rig
 
@@ -512,3 +530,71 @@ async def test_redo_of_an_unknown_answer_does_nothing(rig: Rig) -> None:
     )
     await asyncio.sleep(0.1)
     assert rig.emitted.events == []
+
+
+PREPARED_TEXT = "We used double-entry bookkeeping.\n- every movement is two rows"
+
+
+async def prepared_rig(engine: AsyncEngine) -> tuple[Rig, uuid.UUID]:
+    embedder = HashingEmbeddingProvider(256)
+    rig = await make_rig(engine, FakeLLM(), embedder=embedder)
+    question = "How does the ledger keep balances correct?"
+    async with rig.factory() as db:
+        meeting = await db.get(Meeting, rig.meeting_id)
+        assert meeting is not None
+        prepared = PreparedAnswer(
+            project_id=meeting.project_id,
+            question=question,
+            answer_text=PREPARED_TEXT,
+            missing_information=["Exact transaction volume"],
+            status=PreparedStatus.READY,
+            origin=PreparedOrigin.MANUAL,
+            embedding=await embedder.embed_query(question),
+            embedding_model=embedder.model_id,
+        )
+        db.add(prepared)
+        await db.commit()
+    return rig, prepared.id
+
+
+async def test_a_prepared_question_is_answered_instantly(
+    engine: AsyncEngine, clean_db: None
+) -> None:
+    rig, prepared_id = await prepared_rig(engine)
+    await rig.say("How does the ledger keep balances correct?", speech_ended_at=time.monotonic())
+    await wait_for(lambda: bool(rig.emitted.of("answer_completed")))
+
+    assert rig.emitted.of("answer_started") == []  # nothing to stream
+    assert rig.llm.stream_calls == []  # no generation at all
+    completed = rig.emitted.of("answer_completed")[0]["answer"]
+    assert completed["prepared_answer_id"] == str(prepared_id)
+    assert completed["answer_text"] == PREPARED_TEXT
+    assert completed["missing_information"] == ["Exact transaction volume"]
+    [answer] = await rig.answers()
+    assert answer.status is AnswerStatus.COMPLETED and answer.llm_model == "prepared"
+    assert answer.speech_to_first_token_ms is not None
+
+
+async def test_an_unprepared_question_is_generated(engine: AsyncEngine, clean_db: None) -> None:
+    rig, _ = await prepared_rig(engine)
+    await rig.say("What was the hardest bug you fixed?")
+    await wait_for(lambda: bool(rig.emitted.of("answer_completed")))
+    [answer] = await rig.answers()
+    assert answer.prepared_answer_id is None
+    assert len(rig.llm.stream_calls) == 1
+
+
+async def test_redo_of_a_prepared_answer_generates_a_fresh_one(
+    engine: AsyncEngine, clean_db: None
+) -> None:
+    rig, _ = await prepared_rig(engine)
+    await rig.say("How does the ledger keep balances correct?")
+    await wait_for(lambda: bool(rig.emitted.of("answer_completed")))
+    first = uuid.UUID(rig.emitted.of("answer_completed")[0]["answer"]["id"])
+    await rig.copilot.on_control(
+        AnswerRedoMessage(type="answer_redo", answer_id=first, length="longer")
+    )
+    await wait_for(lambda: len(rig.emitted.of("answer_completed")) == 2)
+    second = rig.emitted.of("answer_completed")[1]["answer"]
+    assert second["prepared_answer_id"] is None
+    assert len(rig.llm.stream_calls) == 1

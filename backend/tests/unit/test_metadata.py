@@ -14,6 +14,7 @@ EXPECTED_TABLES = {
     "meetings",
     "transcript_segments",
     "ai_answers",
+    "prepared_answers",
 }
 
 

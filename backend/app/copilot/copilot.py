@@ -6,13 +6,16 @@ generates at a time: a new question cancels the previous one.
 
 The user can also steer it: answer the latest turn now (when detection missed it or the
 interviewer trailed off), or redo an answer shorter or longer.
+
+When the question matches one the user prepared before the interview, that answer is served
+straight away instead of being generated.
 """
 
 import asyncio
 import contextlib
 import time
 import uuid
-from collections.abc import Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, TypeVar
@@ -36,6 +39,7 @@ from app.models import (
     TranscriptSegment,
     UserProfile,
 )
+from app.prep.matcher import PreparedHit
 from app.providers.llm import LLMError
 from app.rag.retriever import RetrievedChunk
 from app.realtime.audio import EmitFn
@@ -51,6 +55,8 @@ from app.schemas.answer import AnswerRead
 logger = get_logger(__name__)
 
 T = TypeVar("T")
+
+MatchPrepared = Callable[[uuid.UUID, str], Awaitable[PreparedHit | None]]
 
 
 @dataclass
@@ -112,6 +118,7 @@ class Copilot:
         llm_model_id: str,
         turn_gap_ms: int = 1_500,
         clock: Callable[[], float] = time.monotonic,
+        match_prepared: MatchPrepared | None = None,
     ) -> None:
         self._meeting_id = meeting_id
         self._emit = emit
@@ -121,6 +128,7 @@ class Copilot:
         self._llm_model_id = llm_model_id
         self._turn_gap_s = turn_gap_ms / 1000
         self._clock = clock
+        self._match_prepared = match_prepared
         self._context: CopilotContext | None = None
         self._history: list[Line] = []
         self._pending: list[TranscriptSegment] = []
@@ -243,11 +251,15 @@ class Copilot:
                 )
                 return
             self._log.info("answer_requested")
+            parent = self._last_answer_id if turn.is_follow_up else None
+            hit = await self._lookup_prepared(turn.question)
+            if hit is not None:
+                turn.answer_id = await self._serve_prepared(
+                    turn.question, hit, trigger=turn.trigger, parent=parent, history=turn.history
+                )
+                return
             turn.answer_id = await self._start_answer(
-                turn.question,
-                trigger=turn.trigger,
-                parent=self._last_answer_id if turn.is_follow_up else None,
-                history=turn.history,
+                turn.question, trigger=turn.trigger, parent=parent, history=turn.history
             )
 
     async def _redo(self, answer_id: uuid.UUID, *, step: int) -> None:
@@ -345,11 +357,14 @@ class Copilot:
 
             # Retrieval doesn't depend on detection's verdict for most questions: start it now
             # so its embedding + vector search overlap the detection call.
+            backchannel = is_backchannel(turn)
             prefetch = (
                 None
-                if is_backchannel(turn)
+                if backchannel
                 else self._spawn(self._generator.retrieve(self._context.project_id, turn))
             )
+            # Same for the prepared-answer lookup (it shares the turn's embedding request).
+            prepared = None if backchannel else self._spawn(self._lookup_prepared(turn))
             try:
                 detect_started = self._clock()
                 detection = await self._detector.detect(self._context, history, turn)
@@ -359,17 +374,24 @@ class Copilot:
                 current = _Turn(
                     question, segments[-1].id, [*history, Line("Interviewer", turn)], is_follow_up
                 )
-                if not is_backchannel(turn):
+                if not backchannel:
                     self._last_turn = current
                 if not force and not should_answer(detection):
                     return
-                chunks = await self._reuse_prefetch(prefetch, turn, question, is_follow_up)
+                hit = await self._reuse_prepared(prepared, turn, question, is_follow_up)
+                chunks = (
+                    None
+                    if hit is not None
+                    else await self._reuse_prefetch(prefetch, turn, question, is_follow_up)
+                )
             finally:
-                if prefetch is not None and not prefetch.done():
-                    prefetch.cancel()
+                for task in (prefetch, prepared):
+                    if task is not None and not task.done():
+                        task.cancel()
             self._log.info(
                 "question_detected",
                 detect_ms=detect_ms,
+                prepared=hit is not None,
                 prefetch_reused=chunks is not None,
                 since_speech_end_ms=_elapsed_ms(self._clock(), speech_ended_at),
             )
@@ -386,14 +408,92 @@ class Copilot:
                     }
                 )
                 return
+            parent = self._last_answer_id if is_follow_up else None
+            if hit is not None:
+                current.answer_id = await self._serve_prepared(
+                    question,
+                    hit,
+                    trigger=current.trigger,
+                    parent=parent,
+                    history=current.history,
+                    speech_ended_at=speech_ended_at,
+                )
+                return
             current.answer_id = await self._start_answer(
                 question,
                 trigger=current.trigger,
-                parent=self._last_answer_id if is_follow_up else None,
+                parent=parent,
                 history=current.history,
                 chunks=chunks,
                 speech_ended_at=speech_ended_at,
             )
+
+    async def _lookup_prepared(self, text: str) -> PreparedHit | None:
+        if self._match_prepared is None or self._context is None:
+            return None
+        return await self._match_prepared(self._context.project_id, text)
+
+    async def _reuse_prepared(
+        self,
+        prepared: "asyncio.Task[PreparedHit | None] | None",
+        turn: str,
+        question: str,
+        is_follow_up: bool,
+    ) -> PreparedHit | None:
+        """The prepared answer found for the raw turn, or for the rewrite when that differs."""
+        if prepared is None:
+            return None
+        if is_follow_up and similarity(turn, question) < self.PREFETCH_REUSE_SIMILARITY:
+            prepared.cancel()
+            return await self._lookup_prepared(question)
+        return await prepared
+
+    async def _serve_prepared(
+        self,
+        question: str,
+        hit: PreparedHit,
+        *,
+        trigger: uuid.UUID | None,
+        parent: uuid.UUID | None,
+        history: list[Line],
+        speech_ended_at: float | None = None,
+    ) -> uuid.UUID:
+        """Show a prepared answer at once: recorded as a completed answer, no generation."""
+        await self._cancel_active()
+        now = datetime.now(UTC)
+        async with self._session_factory() as db:
+            answer = AIAnswer(
+                meeting_id=self._meeting_id,
+                trigger_segment_id=trigger,
+                parent_answer_id=parent,
+                prepared_answer_id=hit.id,
+                question_text=question,
+                question_hash=question_hash(question),
+                status=AnswerStatus.COMPLETED,
+                answer_text=hit.answer_text,
+                missing_information=hit.missing_information,
+                evidence=hit.evidence,
+                llm_provider="prepared",
+                llm_model="prepared",
+                first_token_ms=0,
+                total_ms=0,
+                speech_to_first_token_ms=_elapsed_ms(self._clock(), speech_ended_at),
+                completed_at=now,
+            )
+            db.add(answer)
+            await db.commit()
+            await db.refresh(answer)
+        self._recent.append(_Recent(question, answer.question_hash, answer.id, self._clock()))
+        self._last_answer_id = answer.id
+        self._asked[answer.id] = _Asked(question, trigger, parent, history, self._default_length())
+        self._log.info(
+            "answer_prepared",
+            prepared_id=str(hit.id),
+            score=hit.score,
+            speech_to_first_token_ms=answer.speech_to_first_token_ms,
+        )
+        await self._emit({"type": "answer_completed", "answer": answer_payload(answer)})
+        return answer.id
 
     async def _reuse_prefetch(
         self,

@@ -70,6 +70,10 @@ class Settings(BaseSettings):
     # Wait this long after the interviewer stops for more words, unless the turn already reads
     # like a complete question.
     copilot_turn_gap_ms: int = Field(default=1_500, ge=0, le=10_000)
+    # How similar (cosine, question embeddings) a live question must be to a prepared one for
+    # its answer to be served instead of generating one. Too low serves answers to a different
+    # question; logs carry the best score of every lookup ("prepared_lookup") to tune it.
+    copilot_prepared_min_score: float = Field(default=0.87, ge=0.5, le=1.0)
 
     # --- Sessions & auth ---
     # Signing key for session cookies. If unset, a random key is generated once and persisted

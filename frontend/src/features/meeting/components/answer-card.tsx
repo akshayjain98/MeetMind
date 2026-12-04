@@ -77,6 +77,11 @@ export function AnswerCard({
               Follow-up
             </Badge>
           )}
+          {answer.prepared_answer_id && (
+            <Badge variant="secondary" className="ml-2 align-middle" title="Written before the interview: shown instantly">
+              Prepared
+            </Badge>
+          )}
         </p>
         {status && <Badge variant={status.variant}>{status.label}</Badge>}
         {streaming && onCancel && (

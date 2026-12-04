@@ -116,6 +116,12 @@ values, and 500s never leak exception text.
 | POST | `/api/v1/projects/{id}/documents/{doc}/reprocess` | cookie + owner | re-run ingestion (202) |
 | DELETE | `/api/v1/projects/{id}/documents/{doc}` | cookie + owner | delete file, chunks, vectors |
 | POST | `/api/v1/projects/{id}/search` | cookie + owner | semantic search `{query, k}` |
+| GET | `/api/v1/projects/{id}/prep` | cookie + owner | prepared answers + `suggesting` flag |
+| POST | `/api/v1/projects/{id}/prep/suggest` | cookie + owner | suggest likely questions `{count}` and answer them (202, background) |
+| POST | `/api/v1/projects/{id}/prep/answers` | cookie + owner | add your own question (201; 409 if already listed or 100 reached) |
+| PUT | `/api/v1/projects/{id}/prep/answers/{pid}` | cookie + owner | replace question + answer (blank answer → written for you) |
+| POST | `/api/v1/projects/{id}/prep/answers/{pid}/regenerate` | cookie + owner | rewrite the answer (202) |
+| DELETE | `/api/v1/projects/{id}/prep/answers/{pid}` | cookie + owner | delete |
 | POST | `/api/v1/projects/{id}/meetings` | cookie + owner | create a meeting (`created`) |
 | GET | `/api/v1/projects/{id}/meetings` | cookie + owner | list meetings, newest first |
 | GET | `/api/v1/meetings/{id}` | cookie + owner | one meeting |

@@ -31,7 +31,10 @@ from app.core.security import (
     resolve_secret_key,
 )
 from app.db.session import create_engine, create_session_factory
+from app.prep.matcher import PreparedMatcher
+from app.prep.worker import PrepWorker
 from app.providers.embeddings import build_embedding_provider
+from app.providers.embeddings.cache import CachedQueryEmbedder
 from app.providers.gemini_client import build_gemini_client
 from app.providers.llm import build_llm
 from app.rag.indexer import ChunkingConfig, KnowledgeIndexer
@@ -74,12 +77,20 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.llm = llm
     detector = QuestionDetector(llm)
 
+    # Live lookups embed the interviewer's turn for evidence and for prepared answers at once:
+    # one shared request.
+    live_embedder = CachedQueryEmbedder(embedder)
+
     async def retrieve(project_id: uuid.UUID, query: str) -> list[RetrievedChunk]:
         async with session_factory() as db:
-            retriever = Retriever(db, embedder)
+            retriever = Retriever(db, live_embedder)
             return await retriever.search(project_id, query, k=settings.rag_top_k)
 
     generator = AnswerGenerator(llm, retrieve)
+    matcher = PreparedMatcher(
+        session_factory, live_embedder, min_score=settings.copilot_prepared_min_score
+    )
+    prep_worker = PrepWorker(session_factory, llm, embedder, generator)
 
     def consumers(meeting_id: uuid.UUID, emit: EmitFn) -> list[AudioConsumer]:
         copilot = Copilot(
@@ -90,6 +101,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             generator,
             llm_model_id=llm.model_id,
             turn_gap_ms=settings.copilot_turn_gap_ms,
+            match_prepared=matcher.match,
         )
         transcription = TranscriptionConsumer(
             meeting_id,
@@ -105,14 +117,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.audio_consumer_factory = consumers
     app.state.embedder = embedder
     app.state.ingestion_worker = worker
+    app.state.prep_worker = prep_worker
 
     worker.start()
     worker.enqueue_recovery()
+    prep_worker.start()
+    prep_worker.enqueue_recovery()
     logger.info("startup", environment=settings.environment, embedding_model=embedder.model_id)
     try:
         yield
     finally:
         await worker.stop()
+        await prep_worker.stop()
         if gemini is not None:
             await gemini.aio.aclose()
         await engine.dispose()

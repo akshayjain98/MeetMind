@@ -10,6 +10,7 @@ if TYPE_CHECKING:
     from app.models.document import ProjectDocument
     from app.models.knowledge import ProjectKnowledge
     from app.models.meeting import Meeting
+    from app.models.prepared import PreparedAnswer
     from app.models.profile import UserProfile
 
 
@@ -45,5 +46,8 @@ class Project(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         back_populates="project", cascade="all, delete-orphan", passive_deletes=True
     )
     meetings: Mapped[list["Meeting"]] = relationship(
+        back_populates="project", cascade="all, delete-orphan", passive_deletes=True
+    )
+    prepared_answers: Mapped[list["PreparedAnswer"]] = relationship(
         back_populates="project", cascade="all, delete-orphan", passive_deletes=True
     )

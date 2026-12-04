@@ -36,3 +36,14 @@ class AnswerStatus(StrEnum):
     COMPLETED = "completed"
     CANCELLED = "cancelled"
     FAILED = "failed"
+
+
+class PreparedStatus(StrEnum):
+    PENDING = "pending"  # waiting for its answer and/or question embedding
+    READY = "ready"
+    FAILED = "failed"
+
+
+class PreparedOrigin(StrEnum):
+    SUGGESTED = "suggested"  # a likely question the model suggested
+    MANUAL = "manual"  # a question the user added

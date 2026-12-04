@@ -94,6 +94,18 @@
             ],
             "title": "Parent Answer Id"
           },
+          "prepared_answer_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prepared Answer Id"
+          },
           "question_text": {
             "title": "Question Text",
             "type": "string"
@@ -145,6 +157,7 @@
           "missing_information",
           "evidence",
           "parent_answer_id",
+          "prepared_answer_id",
           "trigger_segment_id",
           "llm_model",
           "first_token_ms",
@@ -785,6 +798,174 @@
           "segment_count"
         ],
         "title": "MeetingSummary",
+        "type": "object"
+      },
+      "PrepState": {
+        "description": "A project's prepared answers, and whether new questions are being suggested.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PreparedAnswerRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "suggest_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggest Error"
+          },
+          "suggesting": {
+            "title": "Suggesting",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "suggesting",
+          "suggest_error",
+          "items"
+        ],
+        "title": "PrepState",
+        "type": "object"
+      },
+      "PreparedAnswerRead": {
+        "properties": {
+          "answer_text": {
+            "title": "Answer Text",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "edited": {
+            "title": "Edited",
+            "type": "boolean"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "evidence": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "missing_information": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Information",
+            "type": "array"
+          },
+          "origin": {
+            "$ref": "#/components/schemas/PreparedOrigin"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PreparedStatus"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "question",
+          "answer_text",
+          "missing_information",
+          "evidence",
+          "status",
+          "origin",
+          "edited",
+          "error_message",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "PreparedAnswerRead",
+        "type": "object"
+      },
+      "PreparedCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "question": {
+            "maxLength": 500,
+            "minLength": 3,
+            "title": "Question",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question"
+        ],
+        "title": "PreparedCreate",
+        "type": "object"
+      },
+      "PreparedOrigin": {
+        "enum": [
+          "suggested",
+          "manual"
+        ],
+        "title": "PreparedOrigin",
+        "type": "string"
+      },
+      "PreparedStatus": {
+        "enum": [
+          "pending",
+          "ready",
+          "failed"
+        ],
+        "title": "PreparedStatus",
+        "type": "string"
+      },
+      "PreparedUpdate": {
+        "additionalProperties": false,
+        "description": "Full replacement. A blank answer means \"write one for me\".",
+        "properties": {
+          "answer_text": {
+            "default": "",
+            "maxLength": 4000,
+            "title": "Answer Text",
+            "type": "string"
+          },
+          "question": {
+            "maxLength": 500,
+            "minLength": 3,
+            "title": "Question",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question"
+        ],
+        "title": "PreparedUpdate",
         "type": "object"
       },
       "ProfileRead": {
@@ -1624,6 +1805,20 @@
         ],
         "title": "SpeakerRole",
         "type": "string"
+      },
+      "SuggestRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "default": 15,
+            "maximum": 30.0,
+            "minimum": 1.0,
+            "title": "Count",
+            "type": "integer"
+          }
+        },
+        "title": "SuggestRequest",
+        "type": "object"
       },
       "TranscriptSegmentRead": {
         "properties": {
@@ -3233,6 +3428,448 @@
         "summary": "Create Meeting",
         "tags": [
           "meetings"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/prep": {
+      "get": {
+        "operationId": "get_prep_api_v1_projects__project_id__prep_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrepState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project or prepared answer not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation error"
+          }
+        },
+        "summary": "Get Prep",
+        "tags": [
+          "interview prep"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/prep/answers": {
+      "post": {
+        "description": "Add your own question; its answer is written in the background.",
+        "operationId": "add_question_api_v1_projects__project_id__prep_answers_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreparedCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreparedAnswerRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project or prepared answer not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Question already listed, or the list is full"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation error"
+          }
+        },
+        "summary": "Add Question",
+        "tags": [
+          "interview prep"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/prep/answers/{prepared_id}": {
+      "delete": {
+        "operationId": "delete_prepared_api_v1_projects__project_id__prep_answers__prepared_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "prepared_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Prepared Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project or prepared answer not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation error"
+          }
+        },
+        "summary": "Delete Prepared",
+        "tags": [
+          "interview prep"
+        ]
+      },
+      "put": {
+        "description": "Replace the question and answer. A blank answer is written for you.",
+        "operationId": "update_prepared_api_v1_projects__project_id__prep_answers__prepared_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "prepared_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Prepared Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreparedUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreparedAnswerRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project or prepared answer not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation error"
+          }
+        },
+        "summary": "Update Prepared",
+        "tags": [
+          "interview prep"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/prep/answers/{prepared_id}/regenerate": {
+      "post": {
+        "operationId": "regenerate_prepared_api_v1_projects__project_id__prep_answers__prepared_id__regenerate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "prepared_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Prepared Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreparedAnswerRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project or prepared answer not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation error"
+          }
+        },
+        "summary": "Regenerate Prepared",
+        "tags": [
+          "interview prep"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/prep/suggest": {
+      "post": {
+        "description": "Suggest likely interview questions and write their answers, in the background. Poll the prep state: `suggesting` turns false once the questions are listed, and each answer becomes `ready` (or `failed`) on its own.",
+        "operationId": "suggest_questions_api_v1_projects__project_id__prep_suggest_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SuggestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrepState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project or prepared answer not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation error"
+          }
+        },
+        "summary": "Suggest Questions",
+        "tags": [
+          "interview prep"
         ]
       }
     },

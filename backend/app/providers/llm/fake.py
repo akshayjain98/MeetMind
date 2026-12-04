@@ -1,6 +1,7 @@
 """Deterministic stand-in LLM for tests, e2e and keyless local runs.
 
-Detection: heuristics on the <turn>. Answers: a templated first-person answer quoting the top
+Detection: heuristics on the <turn>. Interview prep: templated questions from the project's name,
+features and challenges. Answers: a templated first-person answer quoting the top
 evidence (or the project overview), plus the metadata trailer. It exercises the real pipeline;
 it is not a model.
 """
@@ -13,7 +14,7 @@ from typing import TypeVar
 
 from pydantic import BaseModel
 
-from app.copilot.prompts import META_DELIMITER, Detection
+from app.copilot.prompts import META_DELIMITER, Detection, QuestionSuggestions
 from app.copilot.text import is_backchannel, looks_like_question
 
 T = TypeVar("T", bound=BaseModel)
@@ -26,6 +27,25 @@ def _tag(prompt: str, name: str) -> str:
 
 def _first_sentence(text: str) -> str:
     return text.split(". ")[0].rstrip(".")
+
+
+def _suggest_questions(prompt: str) -> list[str]:
+    project = _tag(prompt, "project")
+    name_match = re.search(r"^Name: (.+)$", project, re.MULTILINE)
+    name = name_match.group(1).strip() if name_match else "this project"
+    questions = [
+        f"Can you give me an overview of {name}?",
+        f"What was your role on {name}?",
+        f"What was the hardest challenge on {name}?",
+    ]
+    questions += [
+        f"How did you build {f}?" for f in re.findall(r"^Feature: ([^—\n]+)", project, re.M)
+    ]
+    questions += [
+        f"How did you handle {c}?" for c in re.findall(r"^Challenge: ([^;\n]+)", project, re.M)
+    ]
+    count = int(_tag(prompt, "count") or 10)
+    return [q.replace(" ?", "?") for q in questions][:count]
 
 
 class FakeLLM:
@@ -43,6 +63,8 @@ class FakeLLM:
 
     async def generate_json(self, *, system: str, prompt: str, schema: type[T]) -> T:
         self.json_calls.append(prompt)
+        if schema is QuestionSuggestions:
+            return schema.model_validate({"questions": _suggest_questions(prompt)})
         if schema is not Detection:
             raise NotImplementedError(schema)
         turn = _tag(prompt, "turn")

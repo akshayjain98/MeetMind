@@ -64,6 +64,11 @@ describe("AnswerCard", () => {
     expect(onRedo.mock.calls).toEqual([["shorter"], ["longer"]]);
   });
 
+  it("marks answers served from interview prep", () => {
+    render(<AnswerCard answer={answer({ status: "completed", answer_text: "Done.", prepared_answer_id: "p1" })} />);
+    expect(screen.getByText("Prepared")).toBeInTheDocument();
+  });
+
   it("explains failures", () => {
     render(<AnswerCard answer={answer({ status: "failed", error_message: "Model request timed out." })} />);
     expect(screen.getByText("Failed")).toBeInTheDocument();

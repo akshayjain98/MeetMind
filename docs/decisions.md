@@ -359,3 +359,19 @@ latest turn when detection misses it, and redo an answer shorter or longer, by b
 hotkey. These control messages are handled in background tasks, so detection never blocks the
 socket's audio intake. A redo's length lives in memory: after a reconnect, a redo starts from the
 profile's default length. **Trade-off:** filler lines are English-only for now.
+
+### D58. Prepared answers are matched by question embedding and served without generation
+Before the interview, the model suggests likely questions about the project (or the user adds
+their own). Each one gets a grounded answer from the live answer generator, and its question
+gets an embedding. Rows live in `prepared_answers`, and a `PrepWorker` (in-process, like
+ingestion) does the work, three answers at a time. During a meeting, the copilot looks up the
+nearest prepared question at the same moment as evidence retrieval. A `CachedQueryEmbedder`
+lets both share one embedding request, so the lookup adds no embedding latency. If detection
+confirms a question and the cosine similarity is at least `copilot_prepared_min_score` (0.87),
+the prepared answer is recorded as a completed answer (`prepared_answer_id`, `llm_model`
+"prepared") and shown at once, with no model call. A rewritten follow-up is looked up again under
+its standalone wording. A redo (shorter/longer) always generates fresh, which gives the user a way
+out of a poor match. Edited answers are never overwritten.
+**Trade-off:** a high threshold misses paraphrases (they're just generated as before), while a low
+one serves an answer to a neighbouring question. Every lookup logs its best score
+(`prepared_lookup`) so the threshold can be tuned with real interviews.

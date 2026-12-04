@@ -16,6 +16,7 @@ from app.core.config import Settings
 from app.core.errors import NotFoundError, UnauthenticatedError
 from app.core.security import PasswordHasher, SessionSigner, WebSocketTicketStore
 from app.models import Project, UserProfile
+from app.prep.worker import PrepWorker
 from app.providers.embeddings import EmbeddingProvider
 from app.rag.hooks import RagKnowledgeHooks
 from app.rag.retriever import Retriever
@@ -28,6 +29,7 @@ from app.repositories.project import ProjectRepository
 from app.services.auth import AuthService
 from app.services.documents import DocumentService
 from app.services.meeting import MeetingService
+from app.services.prep import PrepService
 from app.services.profile import ProfileService
 from app.services.project import ProjectService
 from app.storage.files import LocalFileStorage
@@ -65,6 +67,11 @@ def get_file_storage(request: Request) -> LocalFileStorage:
 
 def get_ingestion_worker(request: Request) -> IngestionWorker:
     worker: IngestionWorker = request.app.state.ingestion_worker
+    return worker
+
+
+def get_prep_worker(request: Request) -> PrepWorker:
+    worker: PrepWorker = request.app.state.prep_worker
     return worker
 
 
@@ -147,6 +154,12 @@ def get_meeting_service(
     return MeetingService(session, MeetingRepository(session), registry)
 
 
+def get_prep_service(
+    session: SessionDep, worker: Annotated[PrepWorker, Depends(get_prep_worker)]
+) -> PrepService:
+    return PrepService(session, worker)
+
+
 def get_retriever(session: SessionDep, embedder: EmbedderDep) -> Retriever:
     return Retriever(session, embedder)
 
@@ -156,6 +169,7 @@ ProjectServiceDep = Annotated[ProjectService, Depends(get_project_service)]
 DocumentServiceDep = Annotated[DocumentService, Depends(get_document_service)]
 RetrieverDep = Annotated[Retriever, Depends(get_retriever)]
 MeetingServiceDep = Annotated[MeetingService, Depends(get_meeting_service)]
+PrepServiceDep = Annotated[PrepService, Depends(get_prep_service)]
 
 
 async def get_current_profile(

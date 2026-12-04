@@ -20,6 +20,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { DocumentsPanel } from "@/features/documents/components/documents-panel";
 import { KnowledgeSearchPanel } from "@/features/documents/components/knowledge-search-panel";
+import { PrepPanel } from "@/features/prep/components/prep-panel";
 import { useLoadOnce } from "@/hooks/use-load-once";
 
 import { type ProjectInput, type ProjectsApi, createProjectsApi } from "../api";
@@ -89,6 +90,7 @@ export function ProjectEditorScreen({ projectId, api: injected }: { projectId: s
       </PageHeader>
       <ProjectForm mode="edit" initial={toFormValues(state.data)} onSave={save} />
       <DocumentsPanel projectId={projectId} />
+      <PrepPanel projectId={projectId} />
       <KnowledgeSearchPanel projectId={projectId} />
     </div>
   );
