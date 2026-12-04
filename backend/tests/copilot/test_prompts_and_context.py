@@ -3,6 +3,7 @@ from decimal import Decimal
 from app.copilot.context import PROJECT_CAP, build_context, render_profile, render_project
 from app.copilot.prompts import (
     ANSWER_SYSTEM,
+    FORMATS,
     META_DELIMITER,
     Evidence,
     Line,
@@ -100,6 +101,19 @@ def test_answer_prompt_length_override() -> None:
     prompt = answer_prompt(ctx, [], [], "Why Postgres?", length="short")
     assert "length: short (opening sentence plus at most 2 talking points, ~35 words" in prompt
     assert '"- "' in ANSWER_SYSTEM  # talking points format
+
+
+def test_answer_prompt_outlines_technical_and_behavioral_questions() -> None:
+    ctx = build_context(profile(), project())
+    technical = answer_prompt(ctx, [], [], "How would you scale the ledger?", category="technical")
+    assert f"<format>{FORMATS['technical']}</format>" in technical
+    assert '"- Trade-off: …"' in technical
+    assert technical.index("<format>") < technical.index("<question>")
+    behavioral = answer_prompt(ctx, [], [], "Tell me about a conflict", category="behavioral")
+    assert '"- Situation: …"' in behavioral and '"- Result: …"' in behavioral
+    for category in (None, "project", "experience", "other"):
+        assert "<format>" not in answer_prompt(ctx, [], [], "Q?", category=category)
+    assert "<format>" in ANSWER_SYSTEM
 
 
 def test_step_length_moves_along_the_scale_and_clamps() -> None:

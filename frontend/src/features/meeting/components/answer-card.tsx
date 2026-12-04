@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 import type { AnswerRead } from "../api";
-import { fillerFor, splitAnswer } from "../answer-format";
+import { fillerFor, splitAnswer, splitLabel } from "../answer-format";
 import type { RedoLength } from "../controller";
 
 const STATUS: Partial<Record<AnswerRead["status"], { label: string; variant: "outline" | "destructive" }>> = {
@@ -125,7 +125,7 @@ export function AnswerCard({
             >
               {points.map((point, i) => (
                 <li key={i}>
-                  {point}
+                  <PointText point={point} />
                   {i === points.length - 1 && cursor}
                 </li>
               ))}
@@ -205,5 +205,16 @@ export function Kbd({ children }: { children: string }) {
     <kbd className="text-muted-foreground bg-muted rounded border px-1 font-mono text-[0.65rem] leading-4" aria-hidden>
       {children}
     </kbd>
+  );
+}
+
+/** A talking point, with its outline label ("Trade-off:", "Result:") in bold. */
+export function PointText({ point }: { point: string }) {
+  const { label, text } = splitLabel(point);
+  if (!label) return <>{point}</>;
+  return (
+    <>
+      <span className="text-foreground font-semibold">{label}:</span> {text}
+    </>
   );
 }

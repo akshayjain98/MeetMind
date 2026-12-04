@@ -26,6 +26,24 @@ export function splitAnswer(text: string): AnswerParts {
   return { opener: opener.join(" "), points };
 }
 
+export interface Point {
+  /** An outline label ("Trade-off", "Situation"), shown in bold; null for a plain point. */
+  label: string | null;
+  text: string;
+}
+
+// A short capitalised lead-in followed by a colon. Text after the colon may still be streaming.
+const LABEL = /^([A-Z][\w' -]{0,29}):(?:\s+(.*))?$/;
+const MAX_LABEL_WORDS = 4;
+
+/** Splits "Trade-off: more writes" into its label and text. */
+export function splitLabel(point: string): Point {
+  const match = LABEL.exec(point);
+  const label = match?.[1]?.trim();
+  if (!match || !label || label.split(/\s+/).length > MAX_LABEL_WORDS) return { label: null, text: point };
+  return { label, text: match[2] ?? "" };
+}
+
 /** Natural lines to say while the answer is being written, so a pause doesn't feel like one. */
 export const FILLERS = [
   "Good question. Let me think about how we approached that.",

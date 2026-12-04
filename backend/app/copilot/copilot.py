@@ -79,6 +79,7 @@ class _Turn:
     trigger: uuid.UUID
     history: list[Line]
     is_follow_up: bool
+    category: str | None = None  # detected question type: picks the answer's outline
     answer_id: uuid.UUID | None = None  # the answer it got, or the earlier one it duplicated
 
 
@@ -91,6 +92,7 @@ class _Asked:
     parent: uuid.UUID | None
     history: list[Line]
     length: str
+    category: str | None = None
 
 
 @dataclass
@@ -288,11 +290,20 @@ class Copilot:
             hit = await self._lookup_prepared(turn.question)
             if hit is not None:
                 turn.answer_id = await self._serve_prepared(
-                    turn.question, hit, trigger=turn.trigger, parent=parent, history=turn.history
+                    turn.question,
+                    hit,
+                    trigger=turn.trigger,
+                    parent=parent,
+                    history=turn.history,
+                    category=turn.category,
                 )
                 return
             turn.answer_id = await self._start_answer(
-                turn.question, trigger=turn.trigger, parent=parent, history=turn.history
+                turn.question,
+                trigger=turn.trigger,
+                parent=parent,
+                history=turn.history,
+                category=turn.category,
             )
 
     async def _redo(self, answer_id: uuid.UUID, *, step: int) -> None:
@@ -310,6 +321,7 @@ class Copilot:
                 parent=asked.parent,
                 history=asked.history,
                 length=length,
+                category=asked.category,
             )
 
     async def _load_asked(self, answer_id: uuid.UUID) -> _Asked | None:
@@ -409,7 +421,11 @@ class Copilot:
                 question = (detection.standalone_question.strip() if detection else "") or turn
                 is_follow_up = bool(detection and detection.is_follow_up)
                 current = _Turn(
-                    question, segments[-1].id, [*history, Line("Interviewer", turn)], is_follow_up
+                    question,
+                    segments[-1].id,
+                    [*history, Line("Interviewer", turn)],
+                    is_follow_up,
+                    category=detection.category if detection else None,
                 )
                 if not backchannel:
                     self._last_turn = current
@@ -454,6 +470,7 @@ class Copilot:
                     parent=parent,
                     history=current.history,
                     speech_ended_at=speech_ended_at,
+                    category=current.category,
                 )
                 return
             current.answer_id = await self._start_answer(
@@ -463,6 +480,7 @@ class Copilot:
                 history=current.history,
                 chunks=chunks,
                 speech_ended_at=speech_ended_at,
+                category=current.category,
             )
 
     async def _lookup_prepared(self, text: str) -> PreparedHit | None:
@@ -494,6 +512,7 @@ class Copilot:
         parent: uuid.UUID | None,
         history: list[Line],
         speech_ended_at: float | None = None,
+        category: str | None = None,
     ) -> uuid.UUID:
         """Show a prepared answer at once: recorded as a completed answer, no generation."""
         await self._cancel_active()
@@ -522,7 +541,9 @@ class Copilot:
             await db.refresh(answer)
         self._recent.append(_Recent(question, answer.question_hash, answer.id, self._clock()))
         self._last_answer_id = answer.id
-        self._asked[answer.id] = _Asked(question, trigger, parent, history, self._default_length())
+        self._asked[answer.id] = _Asked(
+            question, trigger, parent, history, self._default_length(), category
+        )
         self._log.info(
             "answer_prepared",
             prepared_id=str(hit.id),
@@ -572,6 +593,7 @@ class Copilot:
         chunks: list[RetrievedChunk] | None = None,
         speech_ended_at: float | None = None,
         length: str | None = None,
+        category: str | None = None,
     ) -> uuid.UUID:
         await self._cancel_active()
         async with self._session_factory() as db:
@@ -591,11 +613,13 @@ class Copilot:
         self._recent.append(_Recent(question, answer.question_hash, answer.id, self._clock()))
         self._last_answer_id = answer.id
         self._asked[answer.id] = _Asked(
-            question, trigger, parent, history, length or self._default_length()
+            question, trigger, parent, history, length or self._default_length(), category
         )
         await self._emit({"type": "answer_started", "answer": answer_payload(answer)})
         task = self._spawn(
-            self._run_answer(answer.id, question, history, chunks, speech_ended_at, length)
+            self._run_answer(
+                answer.id, question, history, chunks, speech_ended_at, length, category=category
+            )
         )
         self._active = _Active(answer.id, task)
         return answer.id
@@ -610,6 +634,7 @@ class Copilot:
         length: str | None = None,
         *,
         lookup: bool = False,
+        category: str | None = None,
     ) -> None:
         assert self._context is not None
         parts: list[str] = []
@@ -631,6 +656,7 @@ class Copilot:
                 chunks=chunks,
                 length=length,
                 lookup=lookup,
+                category=category,
             )
         except asyncio.CancelledError:
             await self._finish_shielded(

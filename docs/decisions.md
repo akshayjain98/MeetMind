@@ -397,3 +397,15 @@ A lookup doesn't cancel the spoken answer being written: the user may be reading
 doesn't take part in duplicate suppression or follow-up linking, which track the interviewer's
 questions, and it can't be redone shorter or longer. `/` focuses the box in the page or the mini
 window, and Esc leaves it so the single-key shortcuts work again.
+
+### D61. Technical and behavioural questions get an outline, chosen by the detected category
+Detection already sorts questions into categories. For `technical` (including system design) the
+talking points follow Approach → Why → Trade-off → Numbers → Example from my project. For
+`behavioral` they follow STAR (Situation → Task → Action → Result). Other questions keep the
+free-form layout. The outline goes in a `<format>` tag in the per-question prompt, so the system
+prompt doesn't change. The model leaves out a label the materials can't support rather than
+inventing its content. The category is carried through "answer now", redos and prepared answers,
+so a redo keeps its outline. The UI shows any short capitalised "Label: text" point with the
+label in bold, so there's no schema change.
+**Not covered:** prepared answers are written without a category, so they don't get outlines.
+That would need the question-suggestion step to classify each question.

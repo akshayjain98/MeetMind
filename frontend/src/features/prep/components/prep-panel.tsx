@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { splitAnswer } from "@/features/meeting/answer-format";
+import { PointText } from "@/features/meeting/components/answer-card";
 
 import { type PrepApi, type PrepState, type PreparedAnswer, createPrepApi, isBusy } from "../api";
 
@@ -241,7 +242,9 @@ function PreparedItem({ item, onSave, onRegenerate, onDelete }: PreparedItemProp
       {points.length > 0 && (
         <ul className="text-muted-foreground list-disc pl-5 text-sm">
           {points.map((p, i) => (
-            <li key={i}>{p}</li>
+            <li key={i}>
+              <PointText point={p} />
+            </li>
           ))}
         </ul>
       )}

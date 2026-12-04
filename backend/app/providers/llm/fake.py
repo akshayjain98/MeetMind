@@ -71,11 +71,14 @@ class FakeLLM:
         turn = _tag(prompt, "turn")
         question = looks_like_question(turn) and not is_backchannel(turn)
         lowered = turn.lower()
-        category = (
-            "logistics"
-            if any(w in lowered for w in ("hear me", "schedule", "next step"))
-            else "project"
-        )
+        if any(w in lowered for w in ("hear me", "schedule", "next step")):
+            category = "logistics"
+        elif any(w in lowered for w in ("design a", "how would you", "scale")):
+            category = "technical"
+        elif "tell me about a time" in lowered:
+            category = "behavioral"
+        else:
+            category = "project"
         follow_up = lowered.startswith(("why", "and ", "what about", "how about"))
         return schema.model_validate(
             {

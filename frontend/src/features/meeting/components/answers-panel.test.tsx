@@ -50,6 +50,21 @@ describe("AnswerCard", () => {
     expect(points.map((p) => p.textContent)).toEqual(["consistency", "SQL reporting"]);
   });
 
+  it("shows outline labels in bold", () => {
+    render(
+      <AnswerCard
+        answer={answer({
+          status: "completed",
+          answer_text: "I'd shard by merchant.\n- Approach: one ledger per shard\n- Trade-off: cross-shard reports",
+        })}
+        prominent
+      />,
+    );
+    const label = screen.getByText("Trade-off:");
+    expect(label.tagName).toBe("SPAN");
+    expect(label.parentElement).toHaveTextContent("Trade-off: cross-shard reports");
+  });
+
   it("offers a line to say while the answer loads", () => {
     render(<AnswerCard answer={answer({ answer_text: "" })} prominent />);
     expect(screen.getByText("Say while it loads:")).toBeInTheDocument();

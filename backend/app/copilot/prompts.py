@@ -67,7 +67,8 @@ class Detection(BaseModel):
     )
     category: Category = Field(
         description="project/experience/technical/behavioral need an answer; logistics (scheduling,"
-        " audio checks, process) and small_talk do not."
+        " audio checks, process) and small_talk do not. technical includes system design and"
+        ' "how would you build/scale X"; behavioral is "tell me about a time…" and similar.'
     )
     standalone_question: str = Field(
         description="The question rewritten to be fully self-contained, resolving pronouns and"
@@ -104,6 +105,8 @@ Format (must be readable at a glance, mid-conversation):
 - Then the talking points, one per line, each starting with "- ": a short spoken phrase with the
   key fact, reason or example, in the order to say them.
 - No other markdown, no headings, no blank lines.
+- When <format> is given, the talking points follow it: start each with the label shown, keep
+  the order, and leave out a label the materials can't support rather than invent its content.
 
 Grounding rules (most important):
 - Use ONLY facts from <profile>, <project> and <evidence>. Never invent technologies, numbers,
@@ -134,6 +137,22 @@ After the answer, output a line containing exactly {META_DELIMITER} followed by 
 "evidence" lists the evidence labels you actually used (may be empty)."""
 
 
+# Talking-point outlines for question types where structure helps more than prose. The labels
+# are shown in bold by the UI, which reads any short "Label: text" point that way.
+FORMATS: dict[str, str] = {
+    "technical": (
+        "technical or system-design question. Opening sentence: the approach in one line."
+        ' Points: "- Approach: …", "- Why: …", "- Trade-off: …", "- Numbers: …",'
+        ' "- Example from my project: …"'
+    ),
+    "behavioral": (
+        "behavioural question: answer as one STAR story from the project."
+        ' Opening sentence: which situation it was. Points: "- Situation: …", "- Task: …",'
+        ' "- Action: …", "- Result: …"'
+    ),
+}
+
+
 def answer_prompt(
     context: CopilotContext,
     evidence: list[Evidence],
@@ -141,8 +160,10 @@ def answer_prompt(
     question: str,
     *,
     length: str | None = None,
+    category: str | None = None,
 ) -> str:
-    """``length``: overrides the profile's answer length (a "shorter"/"longer" redo)."""
+    """``length``: overrides the profile's answer length (a "shorter"/"longer" redo).
+    ``category``: the detected question type, which may call for an outline (FORMATS)."""
     style = context.style
     if length is None:
         length = str(style.get("answer_length") or DEFAULT_LENGTH)
@@ -163,7 +184,8 @@ def answer_prompt(
         f"<evidence>\n{evidence_text}\n</evidence>\n"
         f"<conversation>\n{_escape(_conversation(history))}\n</conversation>\n"
         f"<style>{_escape(style_text)}</style>\n"
-        f"<question>{_escape(question)}</question>"
+        + (f"<format>{FORMATS[category]}</format>\n" if category in FORMATS else "")
+        + f"<question>{_escape(question)}</question>"
     )
 
 

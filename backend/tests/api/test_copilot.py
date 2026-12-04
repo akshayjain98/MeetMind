@@ -654,3 +654,37 @@ async def test_a_lookup_can_be_stopped_but_not_redone(rig: Rig) -> None:
     )
     await asyncio.sleep(0.1)
     assert len(rig.emitted.of("answer_started")) == 1
+
+
+async def test_technical_questions_get_an_outline(rig: Rig) -> None:
+    await rig.say("How would you scale the ledger to ten times the traffic?")
+    await wait_for(lambda: bool(rig.emitted.of("answer_completed")))
+    assert "<format>technical or system-design question." in rig.llm.stream_calls[-1]
+
+    # A redo keeps the outline.
+    answer_id = uuid.UUID(rig.emitted.of("answer_started")[0]["answer"]["id"])
+    await rig.copilot.on_control(
+        AnswerRedoMessage(type="answer_redo", answer_id=answer_id, length="shorter")
+    )
+    await wait_for(lambda: len(rig.emitted.of("answer_completed")) == 2)
+    assert "<format>technical or system-design question." in rig.llm.stream_calls[-1]
+
+
+async def test_behavioral_questions_get_a_star_outline(rig: Rig) -> None:
+    await rig.say("Tell me about a time you disagreed with your team on the ledger.")
+    await wait_for(lambda: bool(rig.emitted.of("answer_completed")))
+    assert '"- Situation: …"' in rig.llm.stream_calls[-1]
+
+
+async def test_project_questions_stay_free_form(rig: Rig) -> None:
+    await rig.say("How did you build the ledger?")
+    await wait_for(lambda: bool(rig.emitted.of("answer_completed")))
+    assert "<format>" not in rig.llm.stream_calls[-1]
+
+
+async def test_answer_now_keeps_the_detected_outline(rig: Rig) -> None:
+    rig.copilot._turn_gap_s = 30
+    await rig.say("So how would you scale it")  # no "?" and trailing off: waits out the pause
+    await rig.copilot.on_control(ANSWER_NOW)
+    await wait_for(lambda: bool(rig.emitted.of("answer_completed")))
+    assert "<format>technical" in rig.llm.stream_calls[-1]

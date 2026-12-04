@@ -100,10 +100,12 @@ class AnswerGenerator:
         chunks: list[RetrievedChunk] | None = None,
         length: str | None = None,
         lookup: bool = False,
+        category: str | None = None,
     ) -> AnswerResult:
         """``chunks``: evidence already retrieved for this question (the copilot fetches it while
         detection runs). Retrieved here when not given. ``length``: overrides the profile's.
-        ``lookup``: a fact the user typed to check silently, answered tersely, not as speech."""
+        ``lookup``: a fact the user typed to check silently, answered tersely, not as speech.
+        ``category``: the detected question type, for its outline format if it has one."""
         started = self._clock()
         if chunks is None:
             chunks = await self.retrieve(context.project_id, question)
@@ -113,7 +115,9 @@ class AnswerGenerator:
         first_token_ms: int | None = None
         async for chunk in self._llm.stream_text(
             system=LOOKUP_SYSTEM if lookup else ANSWER_SYSTEM,
-            prompt=answer_prompt(context, evidence, history, question, length=length),
+            prompt=answer_prompt(
+                context, evidence, history, question, length=length, category=category
+            ),
         ):
             visible = splitter.feed(chunk)
             if visible:
