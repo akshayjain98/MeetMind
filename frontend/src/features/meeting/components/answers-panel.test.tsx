@@ -38,6 +38,32 @@ describe("AnswerCard", () => {
     expect(screen.queryByRole("button", { name: "Stop this answer" })).not.toBeInTheDocument();
   });
 
+  it("shows the opening line big and the talking points as a list", () => {
+    render(
+      <AnswerCard
+        answer={answer({ status: "completed", answer_text: "We chose Postgres.\n- consistency\n- SQL reporting" })}
+        prominent
+      />,
+    );
+    expect(screen.getByText("We chose Postgres.")).toBeInTheDocument();
+    const points = within(screen.getByRole("list", { name: "Talking points" })).getAllByRole("listitem");
+    expect(points.map((p) => p.textContent)).toEqual(["consistency", "SQL reporting"]);
+  });
+
+  it("offers a line to say while the answer loads", () => {
+    render(<AnswerCard answer={answer({ answer_text: "" })} prominent />);
+    expect(screen.getByText("Say while it loads:")).toBeInTheDocument();
+  });
+
+  it("redoes a finished answer shorter or longer", async () => {
+    const onRedo = vi.fn();
+    render(<AnswerCard answer={answer({ status: "completed", answer_text: "Done." })} prominent onRedo={onRedo} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /Shorter/ }));
+    await user.click(screen.getByRole("button", { name: /Longer/ }));
+    expect(onRedo.mock.calls).toEqual([["shorter"], ["longer"]]);
+  });
+
   it("explains failures", () => {
     render(<AnswerCard answer={answer({ status: "failed", error_message: "Model request timed out." })} />);
     expect(screen.getByText("Failed")).toBeInTheDocument();
@@ -58,6 +84,18 @@ describe("AnswersPanel", () => {
     const articles = screen.getAllByRole("article");
     expect(articles[0]).toHaveTextContent("Why Kafka?");
     expect(within(screen.getByRole("region", { name: "Earlier answers" })).getByText("First")).toBeInTheDocument();
+  });
+
+  it("asks for an answer now and redoes the latest answer", async () => {
+    const onAnswerNow = vi.fn();
+    const onRedo = vi.fn();
+    const answers = { ...EMPTY_ANSWERS, items: [answer({ id: "a1", status: "completed", answer_text: "Done." })] };
+    render(<AnswersPanel answers={answers} onCancel={vi.fn()} onAnswerNow={onAnswerNow} onRedo={onRedo} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /Answer now/ }));
+    await user.click(screen.getByRole("button", { name: /Longer/ }));
+    expect(onAnswerNow).toHaveBeenCalledOnce();
+    expect(onRedo).toHaveBeenCalledWith("a1", "longer");
   });
 
   it("invites questions when empty", () => {

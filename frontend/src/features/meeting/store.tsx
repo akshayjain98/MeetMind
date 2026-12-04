@@ -11,6 +11,7 @@ import {
   INITIAL_SNAPSHOT,
   LiveMeetingController,
   type LiveMeetingSnapshot,
+  type RedoLength,
   type StartOptions,
 } from "./controller";
 import type { AudioSourceName } from "./audio/frame";
@@ -21,6 +22,8 @@ export interface LiveMeetingState {
   stop(): Promise<void>;
   restartSource(source: AudioSourceName): Promise<void>;
   cancelAnswer(answerId: string): void;
+  answerNow(): void;
+  redoAnswer(answerId: string, length: RedoLength): void;
   dispose(): Promise<void>;
   isActive(): boolean;
 }
@@ -36,6 +39,8 @@ export function createLiveMeetingStore(deps: ControllerDeps) {
       stop: () => controller.stop(),
       restartSource: (source) => controller.restartSource(source),
       cancelAnswer: (answerId) => controller.cancelAnswer(answerId),
+      answerNow: () => controller.answerNow(),
+      redoAnswer: (answerId, length) => controller.redoAnswer(answerId, length),
       dispose: () => controller.dispose(),
       isActive: () => controller.isActive,
     };

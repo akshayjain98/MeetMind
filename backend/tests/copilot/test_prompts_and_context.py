@@ -8,6 +8,7 @@ from app.copilot.prompts import (
     Line,
     answer_prompt,
     detection_prompt,
+    step_length,
 )
 from app.models import Project, UserProfile
 
@@ -88,10 +89,25 @@ def test_answer_prompt_contains_grounding_inputs_and_escapes_tags() -> None:
     prompt = answer_prompt(ctx, evidence, [Line("Interviewer", "Hi")], "How does the ledger work?")
     assert "[E1] (Document: a.md — Ledger) Uses <\\/evidence> double-entry" in prompt
     assert "<question>How does the ledger work?</question>" in prompt
-    assert "length: standard (at most ~110 words)" in prompt
+    assert "length: standard (opening sentence plus at most 4 talking points" in prompt
     assert "language: de" in prompt and "No buzzwords" in prompt
     assert "Interviewer: Hi" in prompt
     assert "Never invent" in ANSWER_SYSTEM and META_DELIMITER in ANSWER_SYSTEM
+
+
+def test_answer_prompt_length_override() -> None:
+    ctx = build_context(profile(), project())
+    prompt = answer_prompt(ctx, [], [], "Why Postgres?", length="short")
+    assert "length: short (opening sentence plus at most 2 talking points, ~35 words" in prompt
+    assert '"- "' in ANSWER_SYSTEM  # talking points format
+
+
+def test_step_length_moves_along_the_scale_and_clamps() -> None:
+    assert step_length("brief", -1) == "short"
+    assert step_length("brief", 1) == "standard"
+    assert step_length("short", -1) == "short"
+    assert step_length("in_depth", 1) == "in_depth"
+    assert step_length("unknown", 1) == "standard"  # unknown counts as the default (brief)
 
 
 def test_detection_prompt() -> None:

@@ -98,9 +98,10 @@ class AnswerGenerator:
         on_delta: OnDelta,
         *,
         chunks: list[RetrievedChunk] | None = None,
+        length: str | None = None,
     ) -> AnswerResult:
         """``chunks``: evidence already retrieved for this question (the copilot fetches it while
-        detection runs). Retrieved here when not given."""
+        detection runs). Retrieved here when not given. ``length``: overrides the profile's."""
         started = self._clock()
         if chunks is None:
             chunks = await self.retrieve(context.project_id, question)
@@ -109,7 +110,8 @@ class AnswerGenerator:
         splitter = MetaSplitter()
         first_token_ms: int | None = None
         async for chunk in self._llm.stream_text(
-            system=ANSWER_SYSTEM, prompt=answer_prompt(context, evidence, history, question)
+            system=ANSWER_SYSTEM,
+            prompt=answer_prompt(context, evidence, history, question, length=length),
         ):
             visible = splitter.feed(chunk)
             if visible:

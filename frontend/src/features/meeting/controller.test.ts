@@ -309,6 +309,10 @@ describe("LiveMeetingController answers", () => {
     expect(t.latest().answers.items[0]?.answer_text).toBe("Hello");
     t.controller.cancelAnswer("a1");
     expect(socket.json.at(-1)).toEqual({ type: "answer_cancel", answer_id: "a1" });
+    t.controller.answerNow();
+    expect(socket.json.at(-1)).toEqual({ type: "answer_now" });
+    t.controller.redoAnswer("a1", "shorter");
+    expect(socket.json.at(-1)).toEqual({ type: "answer_redo", answer_id: "a1", length: "shorter" });
   });
 
   it("refetches answers after reconnecting", async () => {

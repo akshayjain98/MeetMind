@@ -1,0 +1,43 @@
+/** How a suggested answer is laid out for glancing at mid-conversation. */
+
+export interface AnswerParts {
+  /** The sentence to start saying straight away. */
+  opener: string;
+  /** Talking points, in the order to say them. */
+  points: string[];
+}
+
+const POINT_MARKER = /^\s*[-•*]\s+/;
+
+/**
+ * Splits "opening sentence\n- point\n- point" into its parts. Works on partial text while the
+ * answer streams, and on older answers written as one paragraph (all opener, no points).
+ */
+export function splitAnswer(text: string): AnswerParts {
+  const opener: string[] = [];
+  const points: string[] = [];
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (!line || /^[-•*]$/.test(line)) continue; // blank, or a point that's still arriving
+    if (POINT_MARKER.test(raw)) points.push(line.replace(POINT_MARKER, ""));
+    else if (points.length === 0) opener.push(line);
+    else points.push(line); // unmarked line after the points started: still a point
+  }
+  return { opener: opener.join(" "), points };
+}
+
+/** Natural lines to say while the answer is being written, so a pause doesn't feel like one. */
+export const FILLERS = [
+  "Good question. Let me think about how we approached that.",
+  "Sure, let me give you a bit of context first.",
+  "Right, let me walk you through it.",
+  "That's a good one. So, on that project…",
+  "Yes, so the way we handled that was…",
+] as const;
+
+/** A filler line, stable for one answer so it doesn't change while you're reading it. */
+export function fillerFor(answerId: string): string {
+  let hash = 0;
+  for (const char of answerId) hash = (hash * 31 + char.charCodeAt(0)) | 0;
+  return FILLERS[Math.abs(hash) % FILLERS.length]!;
+}

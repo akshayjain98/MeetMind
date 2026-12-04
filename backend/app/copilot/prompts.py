@@ -10,7 +10,23 @@ from app.copilot.context import CopilotContext
 
 META_DELIMITER = "===META==="
 
-LENGTH_TARGETS = {"brief": 60, "standard": 110, "detailed": 180}
+# Answer lengths, shortest first: (word budget, talking points). The profile picks one of
+# brief/standard/detailed; "shorter"/"longer" redos during a meeting step along this scale.
+LENGTHS: dict[str, tuple[int, int]] = {
+    "short": (35, 2),
+    "brief": (60, 3),
+    "standard": (110, 4),
+    "detailed": (180, 5),
+    "in_depth": (260, 6),
+}
+LENGTH_ORDER = list(LENGTHS)
+DEFAULT_LENGTH = "brief"
+
+
+def step_length(length: str, step: int) -> str:
+    """The length ``step`` places along the scale from ``length``, clamped at either end."""
+    index = LENGTH_ORDER.index(length) if length in LENGTHS else LENGTH_ORDER.index(DEFAULT_LENGTH)
+    return LENGTH_ORDER[max(0, min(len(LENGTH_ORDER) - 1, index + step))]
 
 
 @dataclass(frozen=True)
@@ -79,9 +95,15 @@ def detection_prompt(context: CopilotContext, history: list[Line], turn: str) ->
     )
 
 
-ANSWER_SYSTEM = f"""You are a discreet interview copilot. The candidate reads your suggestion and
-says it out loud, so write exactly what they should say: first person, natural spoken language,
-no markdown, no bullet points, no headings.
+ANSWER_SYSTEM = f"""You are a discreet interview copilot. The candidate glances at your suggestion
+while speaking, so write what they should say: first person, natural spoken language.
+
+Format (must be readable at a glance, mid-conversation):
+- Line 1: one short sentence that answers the question directly, so the candidate can start
+  talking immediately.
+- Then the talking points, one per line, each starting with "- ": a short spoken phrase with the
+  key fact, reason or example, in the order to say them.
+- No other markdown, no headings, no blank lines.
 
 Grounding rules (most important):
 - Use ONLY facts from <profile>, <project> and <evidence>. Never invent technologies, numbers,
@@ -97,18 +119,26 @@ After the answer, output a line containing exactly {META_DELIMITER} followed by 
 
 
 def answer_prompt(
-    context: CopilotContext, evidence: list[Evidence], history: list[Line], question: str
+    context: CopilotContext,
+    evidence: list[Evidence],
+    history: list[Line],
+    question: str,
+    *,
+    length: str | None = None,
 ) -> str:
+    """``length``: overrides the profile's answer length (a "shorter"/"longer" redo)."""
     style = context.style
-    length = str(style.get("answer_length") or "brief")
-    words = LENGTH_TARGETS.get(length, LENGTH_TARGETS["brief"])
+    if length is None:
+        length = str(style.get("answer_length") or DEFAULT_LENGTH)
+    words, points = LENGTHS.get(length, LENGTHS[DEFAULT_LENGTH])
     notes = style.get("notes")
     evidence_text = (
         "\n".join(f"[{e.label}] ({e.source}) {_escape(e.text)}" for e in evidence)
         or "(no matching documents)"
     )
     style_text = (
-        f"tone: {style.get('tone') or 'conversational'}; length: {length} (at most ~{words} words);"
+        f"tone: {style.get('tone') or 'conversational'}; length: {length} (opening sentence plus"
+        f" at most {points} talking points, ~{words} words in total);"
         f" language: {context.language}" + (f"; candidate's notes: {notes}" if notes else "")
     )
     return (

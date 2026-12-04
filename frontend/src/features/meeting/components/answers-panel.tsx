@@ -1,14 +1,24 @@
 "use client";
 
-import { MessageSquareQuoteIcon } from "lucide-react";
+import { MessageSquareQuoteIcon, ZapIcon } from "lucide-react";
 
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
 import type { AnswersState } from "../answers";
-import { AnswerCard } from "./answer-card";
+import type { RedoLength } from "../controller";
+import { AnswerCard, Kbd } from "./answer-card";
+
+interface AnswersPanelProps {
+  answers: AnswersState;
+  onCancel: (answerId: string) => void;
+  /** Answer the interviewer's latest turn now. */
+  onAnswerNow?: () => void;
+  onRedo?: (answerId: string, length: RedoLength) => void;
+}
 
 /** Latest answer big and readable at a glance; earlier ones stacked below. */
-export function AnswersPanel({ answers, onCancel }: { answers: AnswersState; onCancel: (answerId: string) => void }) {
+export function AnswersPanel({ answers, onCancel, onAnswerNow, onRedo }: AnswersPanelProps) {
   // A repeated question flashes the earlier answer once (CSS animation). Re-keying the card
   // with the duplicate counter restarts the animation each time; no timers needed.
   const { highlightedId, highlightSeq } = answers;
@@ -23,6 +33,19 @@ export function AnswersPanel({ answers, onCancel }: { answers: AnswersState; onC
         <CardTitle className="flex items-center gap-2">
           <MessageSquareQuoteIcon className="size-4" aria-hidden /> Suggested answers
         </CardTitle>
+        {onAnswerNow && (
+          <CardAction>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={onAnswerNow}
+              aria-keyshortcuts="A"
+              title="Answer the interviewer's last question now, even if it wasn't picked up"
+            >
+              <ZapIcon aria-hidden /> Answer now <Kbd>A</Kbd>
+            </Button>
+          </CardAction>
+        )}
       </CardHeader>
       <CardContent className="grid gap-4" aria-live="polite">
         {!latest ? (
@@ -37,6 +60,7 @@ export function AnswersPanel({ answers, onCancel }: { answers: AnswersState; onC
               prominent
               highlighted={highlightedId === latest.id}
               onCancel={() => onCancel(latest.id)}
+              onRedo={onRedo && ((length) => onRedo(latest.id, length))}
             />
             {earlier.length > 0 && (
               <section aria-label="Earlier answers" className="grid gap-3">

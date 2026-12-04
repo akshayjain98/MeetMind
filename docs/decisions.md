@@ -349,3 +349,13 @@ dropped anyway.
   live check.
 - No Content-Security-Policy yet. Next's inline bootstrap scripts need a nonce setup, so it's worth
   doing once the page set stabilizes.
+
+### D57. Answers are an opening sentence plus talking points, and the user can steer them
+A paragraph can't be read aloud while it's still streaming. The answer now starts with one
+sentence to say immediately, then "- " talking points to glance at. The card parses this layout
+and still shows older one-paragraph answers as before. While nothing has arrived yet, the card
+offers a natural filler line in place of "Thinking…". The user can also force an answer for the
+latest turn when detection misses it, and redo an answer shorter or longer, by button or single-key
+hotkey. These control messages are handled in background tasks, so detection never blocks the
+socket's audio intake. A redo's length lives in memory: after a reconnect, a redo starts from the
+profile's default length. **Trade-off:** filler lines are English-only for now.

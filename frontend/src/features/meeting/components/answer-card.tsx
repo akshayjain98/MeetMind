@@ -1,12 +1,14 @@
 "use client";
 
-import { CircleAlertIcon, FileTextIcon, SquareIcon, TimerIcon } from "lucide-react";
+import { CircleAlertIcon, FileTextIcon, MinusIcon, PlusIcon, SquareIcon, TimerIcon } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 import type { AnswerRead } from "../api";
+import { fillerFor, splitAnswer } from "../answer-format";
+import type { RedoLength } from "../controller";
 
 const STATUS: Partial<Record<AnswerRead["status"], { label: string; variant: "outline" | "destructive" }>> = {
   cancelled: { label: "Stopped", variant: "outline" },
@@ -20,6 +22,8 @@ interface AnswerCardProps {
   /** Show how long the answer took to start (meeting review, for tuning). */
   showTiming?: boolean;
   onCancel?: () => void;
+  /** Ask for the same answer again, shorter or longer (live only). */
+  onRedo?: (length: RedoLength) => void;
 }
 
 export function formatSeconds(ms: number): string {
@@ -46,9 +50,14 @@ export function AnswerCard({
   highlighted = false,
   showTiming = false,
   onCancel,
+  onRedo,
 }: AnswerCardProps) {
   const streaming = answer.status === "streaming";
   const status = STATUS[answer.status];
+  const { opener, points } = splitAnswer(answer.answer_text);
+  const cursor = streaming && answer.answer_text && (
+    <span className="ml-0.5 inline-block h-[1em] w-0.5 animate-pulse bg-current align-middle" aria-hidden />
+  );
   return (
     <article
       aria-label={`Answer to: ${answer.question_text}`}
@@ -71,23 +80,62 @@ export function AnswerCard({
         </p>
         {status && <Badge variant={status.variant}>{status.label}</Badge>}
         {streaming && onCancel && (
-          <Button variant="ghost" size="sm" onClick={onCancel} aria-label="Stop this answer">
-            <SquareIcon aria-hidden /> Stop
+          <Button variant="ghost" size="sm" onClick={onCancel} aria-label="Stop this answer" aria-keyshortcuts="Escape">
+            <SquareIcon aria-hidden /> Stop {prominent && <Kbd>Esc</Kbd>}
           </Button>
         )}
       </div>
 
-      <p
-        className={cn(
-          "whitespace-pre-line",
-          prominent ? "text-xl leading-relaxed font-medium tracking-tight" : "text-sm leading-relaxed",
-        )}
-      >
-        {answer.answer_text || (streaming ? "Thinking…" : "")}
-        {streaming && answer.answer_text && (
-          <span className="ml-0.5 inline-block h-5 w-0.5 animate-pulse bg-current align-middle" aria-hidden />
-        )}
-      </p>
+      {streaming && !answer.answer_text ? (
+        // Nothing to read yet: offer a natural line to say, so the pause doesn't show.
+        <p className={cn("text-muted-foreground", prominent ? "text-lg" : "text-sm")}>
+          {prominent ? (
+            <>
+              <span className="text-xs font-medium tracking-wide uppercase">Say while it loads: </span>
+              <span className="italic">&ldquo;{fillerFor(answer.id)}&rdquo;</span>
+            </>
+          ) : (
+            "Thinking…"
+          )}
+        </p>
+      ) : (
+        <div className="grid gap-2">
+          {opener && (
+            <p
+              className={cn(
+                prominent ? "text-2xl leading-snug font-semibold tracking-tight" : "text-sm leading-relaxed font-medium",
+              )}
+            >
+              {opener}
+              {points.length === 0 && cursor}
+            </p>
+          )}
+          {points.length > 0 && (
+            <ul
+              aria-label="Talking points"
+              className={cn("grid list-disc gap-1 pl-5", prominent ? "text-lg leading-snug" : "text-sm leading-relaxed")}
+            >
+              {points.map((point, i) => (
+                <li key={i}>
+                  {point}
+                  {i === points.length - 1 && cursor}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {onRedo && !streaming && (
+        <div className="flex gap-2">
+          <Button variant="outline" size="sm" onClick={() => onRedo("shorter")} aria-keyshortcuts="S">
+            <MinusIcon aria-hidden /> Shorter <Kbd>S</Kbd>
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => onRedo("longer")} aria-keyshortcuts="L">
+            <PlusIcon aria-hidden /> Longer <Kbd>L</Kbd>
+          </Button>
+        </div>
+      )}
 
       {answer.status === "failed" && answer.error_message && (
         <p className="text-destructive text-sm">{answer.error_message}</p>
@@ -140,5 +188,14 @@ export function AnswerCard({
         </details>
       )}
     </article>
+  );
+}
+
+/** A keyboard shortcut hint inside a button. */
+export function Kbd({ children }: { children: string }) {
+  return (
+    <kbd className="text-muted-foreground bg-muted rounded border px-1 font-mono text-[0.65rem] leading-4" aria-hidden>
+      {children}
+    </kbd>
   );
 }

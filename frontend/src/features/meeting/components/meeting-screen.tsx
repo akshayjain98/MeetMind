@@ -9,6 +9,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 
+import { useMeetingHotkeys } from "../hotkeys";
 import { useLiveMeeting } from "../store";
 import { AnswersPanel } from "./answers-panel";
 import { Elapsed } from "./elapsed";
@@ -22,8 +23,21 @@ export function MeetingScreen() {
   const stop = useLiveMeeting((s) => s.stop);
   const restartSource = useLiveMeeting((s) => s.restartSource);
   const cancelAnswer = useLiveMeeting((s) => s.cancelAnswer);
+  const answerNow = useLiveMeeting((s) => s.answerNow);
+  const redoAnswer = useLiveMeeting((s) => s.redoAnswer);
   const { phase } = snapshot;
   const inMeeting = phase === "live" || phase === "reconnecting" || phase === "stopping";
+
+  const latest = snapshot.answers.items.at(-1);
+  useMeetingHotkeys(phase === "live", {
+    answerNow,
+    stop: () => {
+      if (latest?.status === "streaming") cancelAnswer(latest.id);
+    },
+    redo: (length) => {
+      if (latest) redoAnswer(latest.id, length);
+    },
+  });
 
   if (!inMeeting) {
     return (
@@ -94,7 +108,12 @@ export function MeetingScreen() {
 
       {/* Answers get the most space; the transcript and sources sit alongside. */}
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
-        <AnswersPanel answers={snapshot.answers} onCancel={cancelAnswer} />
+        <AnswersPanel
+          answers={snapshot.answers}
+          onCancel={cancelAnswer}
+          onAnswerNow={phase === "live" ? answerNow : undefined}
+          onRedo={phase === "live" ? redoAnswer : undefined}
+        />
 
         <div className="grid content-start gap-4">
           <div className="grid gap-3">

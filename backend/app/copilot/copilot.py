@@ -3,6 +3,9 @@
 Listens to final transcript segments, groups the interviewer's consecutive segments into turns,
 detects questions, suppresses duplicates, and streams grounded answers. At most one answer
 generates at a time: a new question cancels the previous one.
+
+The user can also steer it: answer the latest turn now (when detection missed it or the
+interviewer trailed off), or redo an answer shorter or longer.
 """
 
 import asyncio
@@ -20,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.copilot.answerer import AnswerGenerator
 from app.copilot.context import CopilotContext, build_context
 from app.copilot.detector import QuestionDetector, should_answer
-from app.copilot.prompts import Line
+from app.copilot.prompts import DEFAULT_LENGTH, Line, step_length
 from app.copilot.text import is_backchannel, looks_like_question, question_hash, similarity
 from app.core.logging import get_logger
 from app.models import (
@@ -36,7 +39,13 @@ from app.models import (
 from app.providers.llm import LLMError
 from app.rag.retriever import RetrievedChunk
 from app.realtime.audio import EmitFn
-from app.realtime.protocol import AnswerCancelMessage, AudioFrame, SourceState
+from app.realtime.protocol import (
+    AnswerCancelMessage,
+    AnswerNowMessage,
+    AnswerRedoMessage,
+    AudioFrame,
+    SourceState,
+)
 from app.schemas.answer import AnswerRead
 
 logger = get_logger(__name__)
@@ -50,6 +59,28 @@ class _Recent:
     hash: str
     answer_id: uuid.UUID
     at: float
+
+
+@dataclass
+class _Turn:
+    """The interviewer's latest substantive turn, kept so the user can ask for an answer to it."""
+
+    question: str  # standalone rewrite when detection produced one, else the raw turn
+    trigger: uuid.UUID
+    history: list[Line]
+    is_follow_up: bool
+    answer_id: uuid.UUID | None = None  # the answer it got, or the earlier one it duplicated
+
+
+@dataclass
+class _Asked:
+    """What an answer was generated from, so it can be redone at another length."""
+
+    question: str
+    trigger: uuid.UUID | None
+    parent: uuid.UUID | None
+    history: list[Line]
+    length: str
 
 
 @dataclass
@@ -100,6 +131,8 @@ class Copilot:
         self._active: _Active | None = None
         self._recent: list[_Recent] = []
         self._last_answer_id: uuid.UUID | None = None
+        self._last_turn: _Turn | None = None
+        self._asked: dict[uuid.UUID, _Asked] = {}
         self._log = logger.bind(meeting_id=str(meeting_id))
 
     async def on_start(self, meeting_id: uuid.UUID, sources: list[AudioSource]) -> None:
@@ -173,6 +206,84 @@ class Copilot:
             active = self._active
             if active is not None and active.answer_id == message.answer_id:
                 active.task.cancel()
+        # Both can wait on detection or the turn lock: run them off the socket's receive loop.
+        elif isinstance(message, AnswerNowMessage):
+            self._spawn(self._answer_now())
+        elif isinstance(message, AnswerRedoMessage):
+            step = -1 if message.length == "shorter" else 1
+            self._spawn(self._redo(message.answer_id, step=step))
+
+    async def _answer_now(self) -> None:
+        """Answer the latest interviewer turn, whatever detection made of it."""
+        if self._pending:
+            # Mid-turn (waiting out the pause): don't wait any longer.
+            if self._gap_task is not None:
+                self._gap_task.cancel()
+                self._gap_task = None
+            # A trailing "okay, great" isn't what the user wants answered: settle it as usual,
+            # then answer the turn before it.
+            force = not is_backchannel(" ".join(seg.text for seg in self._pending))
+            await self._process_turn(force=force)
+            if force:
+                return
+        async with self._turn_lock:
+            turn = self._last_turn
+            if turn is None or self._context is None:
+                return
+            if turn.answer_id is not None and any(
+                r.answer_id == turn.answer_id for r in self._recent
+            ):
+                # Already answered (or answering): point at it rather than paying for another.
+                await self._emit(
+                    {
+                        "type": "question_duplicate",
+                        "answer_id": str(turn.answer_id),
+                        "question": turn.question,
+                    }
+                )
+                return
+            self._log.info("answer_requested")
+            turn.answer_id = await self._start_answer(
+                turn.question,
+                trigger=turn.trigger,
+                parent=self._last_answer_id if turn.is_follow_up else None,
+                history=turn.history,
+            )
+
+    async def _redo(self, answer_id: uuid.UUID, *, step: int) -> None:
+        if self._context is None:
+            return
+        async with self._turn_lock:
+            asked = self._asked.get(answer_id) or await self._load_asked(answer_id)
+            if asked is None:
+                return
+            length = step_length(asked.length, step)
+            self._log.info("answer_redo", answer_id=str(answer_id), length=length)
+            await self._start_answer(
+                asked.question,
+                trigger=asked.trigger,
+                parent=asked.parent,
+                history=asked.history,
+                length=length,
+            )
+
+    async def _load_asked(self, answer_id: uuid.UUID) -> _Asked | None:
+        """An answer from before a reconnect: its question, with today's conversation."""
+        async with self._session_factory() as db:
+            answer = await db.get(AIAnswer, answer_id)
+        if answer is None or answer.meeting_id != self._meeting_id:
+            return None
+        return _Asked(
+            answer.question_text,
+            answer.trigger_segment_id,
+            answer.parent_answer_id,
+            self._history[-self.HISTORY_LINES :],
+            self._default_length(),
+        )
+
+    def _default_length(self) -> str:
+        style = self._context.style if self._context else {}
+        return str(style.get("answer_length") or DEFAULT_LENGTH)
 
     async def on_stop(self, *, ended: bool) -> None:
         if self._gap_task is not None:
@@ -221,7 +332,8 @@ class Copilot:
 
         self._gap_task = self._spawn(run())
 
-    async def _process_turn(self) -> None:
+    async def _process_turn(self, *, force: bool = False) -> None:
+        """``force``: the user asked for an answer, so skip the question and duplicate checks."""
         async with self._turn_lock:
             segments, self._pending = self._pending, []
             speech_ended_at, self._pending_ended_at = self._pending_ended_at, None
@@ -242,13 +354,16 @@ class Copilot:
                 detect_started = self._clock()
                 detection = await self._detector.detect(self._context, history, turn)
                 detect_ms = round((self._clock() - detect_started) * 1000)
-                if not should_answer(detection):
-                    return
-                assert detection is not None
-                question = detection.standalone_question.strip() or turn
-                chunks = await self._reuse_prefetch(
-                    prefetch, turn, question, detection.is_follow_up
+                question = (detection.standalone_question.strip() if detection else "") or turn
+                is_follow_up = bool(detection and detection.is_follow_up)
+                current = _Turn(
+                    question, segments[-1].id, [*history, Line("Interviewer", turn)], is_follow_up
                 )
+                if not is_backchannel(turn):
+                    self._last_turn = current
+                if not force and not should_answer(detection):
+                    return
+                chunks = await self._reuse_prefetch(prefetch, turn, question, is_follow_up)
             finally:
                 if prefetch is not None and not prefetch.done():
                     prefetch.cancel()
@@ -259,8 +374,9 @@ class Copilot:
                 since_speech_end_ms=_elapsed_ms(self._clock(), speech_ended_at),
             )
 
-            duplicate = self._find_duplicate(question)
+            duplicate = None if force else self._find_duplicate(question)
             if duplicate is not None:
+                current.answer_id = duplicate
                 self._log.info("question_duplicate", answer_id=str(duplicate))
                 await self._emit(
                     {
@@ -270,11 +386,11 @@ class Copilot:
                     }
                 )
                 return
-            await self._start_answer(
+            current.answer_id = await self._start_answer(
                 question,
-                trigger=segments[-1].id,
-                parent=self._last_answer_id if detection.is_follow_up else None,
-                history=[*history, Line("Interviewer", turn)],
+                trigger=current.trigger,
+                parent=self._last_answer_id if is_follow_up else None,
+                history=current.history,
                 chunks=chunks,
                 speech_ended_at=speech_ended_at,
             )
@@ -313,12 +429,13 @@ class Copilot:
         self,
         question: str,
         *,
-        trigger: uuid.UUID,
+        trigger: uuid.UUID | None,
         parent: uuid.UUID | None,
         history: list[Line],
         chunks: list[RetrievedChunk] | None = None,
         speech_ended_at: float | None = None,
-    ) -> None:
+        length: str | None = None,
+    ) -> uuid.UUID:
         await self._cancel_active()
         async with self._session_factory() as db:
             answer = AIAnswer(
@@ -336,9 +453,15 @@ class Copilot:
             await db.refresh(answer)
         self._recent.append(_Recent(question, answer.question_hash, answer.id, self._clock()))
         self._last_answer_id = answer.id
+        self._asked[answer.id] = _Asked(
+            question, trigger, parent, history, length or self._default_length()
+        )
         await self._emit({"type": "answer_started", "answer": answer_payload(answer)})
-        task = self._spawn(self._run_answer(answer.id, question, history, chunks, speech_ended_at))
+        task = self._spawn(
+            self._run_answer(answer.id, question, history, chunks, speech_ended_at, length)
+        )
         self._active = _Active(answer.id, task)
+        return answer.id
 
     async def _run_answer(
         self,
@@ -347,6 +470,7 @@ class Copilot:
         history: list[Line],
         chunks: list[RetrievedChunk] | None,
         speech_ended_at: float | None,
+        length: str | None = None,
     ) -> None:
         assert self._context is not None
         parts: list[str] = []
@@ -361,7 +485,7 @@ class Copilot:
 
         try:
             result = await self._generator.generate(
-                self._context, history, question, on_delta, chunks=chunks
+                self._context, history, question, on_delta, chunks=chunks, length=length
             )
         except asyncio.CancelledError:
             await self._finish_shielded(

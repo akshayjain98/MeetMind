@@ -12,6 +12,8 @@ import type { MeetingRead, MeetingsApi, TranscriptSegment } from "./api";
 import { type TranscriptState, EMPTY_TRANSCRIPT, applyTranscriptEvent, mergeFinals } from "./transcript";
 import { type AnswerEvent, type AnswersState, EMPTY_ANSWERS, applyAnswerEvent, mergeAnswers } from "./answers";
 
+export type RedoLength = "shorter" | "longer";
+
 export interface ServerSourceStats {
   state: "active" | "muted" | "ended";
   frames: number;
@@ -278,6 +280,16 @@ export class LiveMeetingController {
   /** Stop generating a suggested answer. */
   cancelAnswer(answerId: string): void {
     this.sendJson({ type: "answer_cancel", answer_id: answerId });
+  }
+
+  /** Answer the interviewer's latest turn now, even if it wasn't recognised as a question. */
+  answerNow(): void {
+    this.sendJson({ type: "answer_now" });
+  }
+
+  /** Answer the same question again, shorter or longer. */
+  redoAnswer(answerId: string, length: RedoLength): void {
+    this.sendJson({ type: "answer_redo", answer_id: answerId, length });
   }
 
   /** Release everything without ending the meeting (page unload, logout). */

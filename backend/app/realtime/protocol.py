@@ -8,8 +8,8 @@ Client → server
         offset 4  u32  sequence number, per source, starting at 0
         offset 8  u32  capture timestamp, ms since the client started capturing
         offset 12 ...  PCM16LE mono samples at 16 kHz
-  * JSON text messages: ``start``, ``source_state``, ``stop``, ``ping``, ``answer_cancel``
-    (see ClientMessage).
+  * JSON text messages: ``start``, ``source_state``, ``stop``, ``ping``, ``answer_cancel``,
+    ``answer_now``, ``answer_redo`` (see ClientMessage).
 
 Server → client: JSON events ``ready``, ``audio_stats``, ``pong``, ``error``, ``meeting_ended``.
 
@@ -143,16 +143,28 @@ class AnswerCancelMessage(_Message):
     answer_id: uuid.UUID
 
 
-ClientMessage = Annotated[
-    StartMessage | SourceStateMessage | StopMessage | PingMessage | AnswerCancelMessage,
-    Field(discriminator="type"),
-]
-_client_message = TypeAdapter(ClientMessage)
+class AnswerNowMessage(_Message):
+    """Answer the interviewer's latest turn now, even if it wasn't recognised as a question."""
 
+    type: Literal["answer_now"]
+
+
+class AnswerRedoMessage(_Message):
+    """Answer the same question again, shorter or longer."""
+
+    type: Literal["answer_redo"]
+    answer_id: uuid.UUID
+    length: Literal["shorter", "longer"]
+
+
+# Messages about suggested answers: the session hands them to its consumers.
+AnswerControlMessage = AnswerCancelMessage | AnswerNowMessage | AnswerRedoMessage
 
 AnyClientMessage = (
-    StartMessage | SourceStateMessage | StopMessage | PingMessage | AnswerCancelMessage
+    StartMessage | SourceStateMessage | StopMessage | PingMessage | AnswerControlMessage
 )
+ClientMessage = Annotated[AnyClientMessage, Field(discriminator="type")]
+_client_message: TypeAdapter[AnyClientMessage] = TypeAdapter(ClientMessage)
 
 
 def parse_client_message(text: str) -> AnyClientMessage:

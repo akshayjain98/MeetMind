@@ -1,10 +1,13 @@
 import struct
+import uuid
 
 import pytest
 
 from app.models import AudioSource
 from app.realtime.protocol import (
     FRAME_HEADER,
+    AnswerNowMessage,
+    AnswerRedoMessage,
     CloseCode,
     PingMessage,
     ProtocolError,
@@ -64,6 +67,13 @@ def test_parse_control_messages() -> None:
     assert isinstance(parse_client_message('{"type":"ping"}'), PingMessage)
     state = parse_client_message('{"type":"source_state","source":"tab","state":"ended"}')
     assert isinstance(state, SourceStateMessage) and state.state == "ended"
+    assert isinstance(parse_client_message('{"type":"answer_now"}'), AnswerNowMessage)
+    answer_id = uuid.uuid4()
+    redo = parse_client_message(
+        f'{{"type":"answer_redo","answer_id":"{answer_id}","length":"shorter"}}'
+    )
+    assert isinstance(redo, AnswerRedoMessage)
+    assert redo.answer_id == answer_id and redo.length == "shorter"
 
 
 @pytest.mark.parametrize(
@@ -76,6 +86,8 @@ def test_parse_control_messages() -> None:
         '{"type":"start","sources":["speaker"]}',
         '{"type":"start","sources":["tab"],"sample_rate":48000}',
         '{"type":"ping","extra":1}',
+        '{"type":"answer_redo","answer_id":"not-a-uuid","length":"shorter"}',
+        '{"type":"answer_redo","answer_id":"' + str(uuid.uuid4()) + '","length":"huge"}',
         '{"type":"ping","pad":"' + "x" * 5000 + '"}',
     ],
 )

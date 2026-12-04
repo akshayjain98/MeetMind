@@ -27,7 +27,7 @@ from app.models import (
 from app.providers.llm import LLMError
 from app.providers.llm.fake import FakeLLM, T
 from app.rag.retriever import RetrievedChunk
-from app.realtime.protocol import AnswerCancelMessage
+from app.realtime.protocol import AnswerCancelMessage, AnswerNowMessage, AnswerRedoMessage
 
 pytestmark = pytest.mark.integration
 
@@ -413,3 +413,102 @@ async def test_reconnect_closes_out_orphaned_and_failed_answers(rig: Rig) -> Non
     await wait_for(lambda: bool(second.emitted.of("answer_completed")))
     await second.say("How did you build the ledger?")  # completed before: still a duplicate
     await wait_for(lambda: bool(second.emitted.of("question_duplicate")))
+
+
+ANSWER_NOW = AnswerNowMessage(type="answer_now")
+
+
+async def test_answer_now_answers_a_turn_detection_skipped(rig: Rig) -> None:
+    await rig.say("Your ledger architecture sounds interesting")  # a statement: not answered
+    await wait_for(lambda: len(rig.llm.json_calls) == 1)
+    await asyncio.sleep(0.1)
+    assert rig.emitted.of("answer_started") == []
+
+    await rig.copilot.on_control(ANSWER_NOW)
+    await wait_for(lambda: bool(rig.emitted.of("answer_completed")))
+    [answer] = await rig.answers()
+    assert answer.question_text == "Your ledger architecture sounds interesting"
+    assert len(rig.llm.json_calls) == 1  # detection isn't repeated
+
+
+async def test_answer_now_skips_the_pause_mid_turn(engine: AsyncEngine, clean_db: None) -> None:
+    rig = await make_rig(engine, FakeLLM())
+    rig.copilot._turn_gap_s = 30  # the turn would otherwise wait a long time
+    await rig.say("So the ledger design")  # trailing off: waits out the pause
+    await asyncio.sleep(0.05)
+    assert rig.llm.json_calls == []
+    await rig.copilot.on_control(ANSWER_NOW)
+    await wait_for(lambda: bool(rig.emitted.of("answer_completed")))
+    [answer] = await rig.answers()
+    assert answer.question_text == "So the ledger design"
+
+
+async def test_answer_now_ignores_a_trailing_backchannel(rig: Rig) -> None:
+    await rig.say("Tell me about the ledger architecture")
+    await wait_for(lambda: len(rig.llm.json_calls) == 1)
+    rig.copilot._turn_gap_s = 30
+    await rig.say("Okay.")
+    await rig.copilot.on_control(ANSWER_NOW)
+    await wait_for(lambda: bool(rig.emitted.of("answer_completed")))
+    [answer] = await rig.answers()
+    assert answer.question_text == "Tell me about the ledger architecture"
+
+
+async def test_answer_now_on_an_answered_turn_points_at_its_answer(rig: Rig) -> None:
+    await rig.say("How did you build the ledger?")
+    await wait_for(lambda: bool(rig.emitted.of("answer_completed")))
+    await rig.copilot.on_control(ANSWER_NOW)
+    await wait_for(lambda: bool(rig.emitted.of("question_duplicate")))
+    [answer] = await rig.answers()
+    assert rig.emitted.of("question_duplicate")[0]["answer_id"] == str(answer.id)
+
+
+async def test_answer_now_with_nothing_said_does_nothing(rig: Rig) -> None:
+    await rig.copilot.on_control(ANSWER_NOW)
+    await asyncio.sleep(0.1)
+    assert rig.emitted.events == []
+
+
+async def test_redo_answers_again_at_another_length(rig: Rig) -> None:
+    await rig.say("How did you build the ledger?")
+    await wait_for(lambda: bool(rig.emitted.of("answer_completed")))
+    first = uuid.UUID(rig.emitted.of("answer_started")[0]["answer"]["id"])
+
+    await rig.copilot.on_control(
+        AnswerRedoMessage(type="answer_redo", answer_id=first, length="shorter")
+    )
+    await wait_for(lambda: len(rig.emitted.of("answer_completed")) == 2)
+    second = uuid.UUID(rig.emitted.of("answer_started")[1]["answer"]["id"])
+    assert "length: short (" in rig.llm.stream_calls[-1]  # one step below the default (brief)
+
+    # Shorter again stays at the bottom of the scale; longer from there goes back up.
+    await rig.copilot.on_control(
+        AnswerRedoMessage(type="answer_redo", answer_id=second, length="longer")
+    )
+    await wait_for(lambda: len(rig.emitted.of("answer_completed")) == 3)
+    assert "length: brief (" in rig.llm.stream_calls[-1]
+    assert {a.question_text for a in await rig.answers()} == {"How did you build the ledger?"}
+
+
+async def test_redo_after_reconnect_uses_the_stored_question(rig: Rig) -> None:
+    await rig.say("How did you build the ledger?")
+    await wait_for(lambda: bool(rig.emitted.of("answer_completed")))
+    first = uuid.UUID(rig.emitted.of("answer_started")[0]["answer"]["id"])
+    await rig.copilot.on_stop(ended=False)
+
+    second = Rig(rig.factory, rig.meeting_id, FakeLLM())
+    await second.copilot.on_start(rig.meeting_id, [AudioSource.TAB])
+    await second.copilot.on_control(
+        AnswerRedoMessage(type="answer_redo", answer_id=first, length="longer")
+    )
+    await wait_for(lambda: bool(second.emitted.of("answer_completed")))
+    assert "length: standard (" in second.llm.stream_calls[-1]
+    assert "<question>How did you build the ledger?</question>" in second.llm.stream_calls[-1]
+
+
+async def test_redo_of_an_unknown_answer_does_nothing(rig: Rig) -> None:
+    await rig.copilot.on_control(
+        AnswerRedoMessage(type="answer_redo", answer_id=uuid.uuid4(), length="longer")
+    )
+    await asyncio.sleep(0.1)
+    assert rig.emitted.events == []
