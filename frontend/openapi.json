@@ -1,6 +1,14 @@
 {
   "components": {
     "schemas": {
+      "AnswerOrigin": {
+        "enum": [
+          "detected",
+          "typed"
+        ],
+        "title": "AnswerOrigin",
+        "type": "string"
+      },
       "AnswerRead": {
         "properties": {
           "answer_text": {
@@ -82,6 +90,9 @@
             "title": "Missing Information",
             "type": "array"
           },
+          "origin": {
+            "$ref": "#/components/schemas/AnswerOrigin"
+          },
           "parent_answer_id": {
             "anyOf": [
               {
@@ -154,6 +165,7 @@
           "question_text",
           "answer_text",
           "status",
+          "origin",
           "missing_information",
           "evidence",
           "parent_answer_id",

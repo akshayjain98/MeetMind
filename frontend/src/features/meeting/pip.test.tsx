@@ -87,7 +87,7 @@ describe("useMiniWindow", () => {
 describe("hotkeys in the mini window", () => {
   it("work when the mini window has focus", () => {
     const pip = fakePipWindow();
-    const actions = { answerNow: vi.fn(), stop: vi.fn(), redo: vi.fn() };
+    const actions = { answerNow: vi.fn(), stop: vi.fn(), redo: vi.fn(), focusAsk: vi.fn() };
     renderHook(() => useMeetingHotkeys(true, actions, pip));
     pip.dispatchEvent(new KeyboardEvent("keydown", { key: "a", cancelable: true }));
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "l", cancelable: true }));
@@ -114,7 +114,7 @@ describe("MiniAnswerView", () => {
       ],
     };
     render(
-      <MiniAnswerView answers={answers} reconnecting={false} onAnswerNow={onAnswerNow} onCancel={vi.fn()} onRedo={onRedo} />,
+      <MiniAnswerView answers={answers} reconnecting={false} onAnswerNow={onAnswerNow} onCancel={vi.fn()} onRedo={onRedo} onAsk={vi.fn()} />,
     );
     expect(screen.getByText("We needed replay.")).toBeInTheDocument();
     expect(screen.queryByText("Older answer")).not.toBeInTheDocument();
@@ -126,7 +126,7 @@ describe("MiniAnswerView", () => {
   });
 
   it("waits for the first answer, and shows reconnecting", () => {
-    render(<MiniAnswerView answers={EMPTY_ANSWERS} reconnecting onAnswerNow={vi.fn()} onCancel={vi.fn()} onRedo={vi.fn()} />);
+    render(<MiniAnswerView answers={EMPTY_ANSWERS} reconnecting onAnswerNow={vi.fn()} onCancel={vi.fn()} onRedo={vi.fn()} onAsk={vi.fn()} />);
     expect(screen.getByText(/Suggested answers appear here/)).toBeInTheDocument();
     expect(screen.getByText("Reconnecting…")).toBeInTheDocument();
   });

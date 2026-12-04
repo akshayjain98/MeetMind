@@ -47,3 +47,8 @@ class PreparedStatus(StrEnum):
 class PreparedOrigin(StrEnum):
     SUGGESTED = "suggested"  # a likely question the model suggested
     MANUAL = "manual"  # a question the user added
+
+
+class AnswerOrigin(StrEnum):
+    DETECTED = "detected"  # the interviewer asked (or the user asked to answer their turn)
+    TYPED = "typed"  # the user typed a quick lookup during the meeting

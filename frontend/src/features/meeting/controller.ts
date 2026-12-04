@@ -287,6 +287,11 @@ export class LiveMeetingController {
     this.sendJson({ type: "answer_now" });
   }
 
+  /** A quick lookup typed during the meeting, answered tersely from the notes. */
+  ask(text: string): void {
+    this.sendJson({ type: "ask", text });
+  }
+
   /** Answer the same question again, shorter or longer. */
   redoAnswer(answerId: string, length: RedoLength): void {
     this.sendJson({ type: "answer_redo", answer_id: answerId, length });

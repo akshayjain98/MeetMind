@@ -9,9 +9,14 @@ export interface MeetingHotkeyActions {
   /** Stop the answer being written, if any. */
   stop(): void;
   redo(length: RedoLength): void;
+  /** Put the cursor in the quick-lookup box of this document (page or mini window). */
+  focusAsk(doc: Document): void;
 }
 
-/** Single keys, so they work without looking: A answer now, Esc stop, S shorter, L longer. */
+/**
+ * Single keys, so they work without looking: A answer now, Esc stop, S shorter, L longer,
+ * / type a quick lookup.
+ */
 export function hotkeyAction(event: KeyboardEvent, actions: MeetingHotkeyActions): (() => void) | null {
   if (event.defaultPrevented || event.repeat || event.metaKey || event.ctrlKey || event.altKey || isTyping(event.target)) return null;
   switch (event.key) {
@@ -26,6 +31,10 @@ export function hotkeyAction(event: KeyboardEvent, actions: MeetingHotkeyActions
     case "l":
     case "L":
       return () => actions.redo("longer");
+    case "/": {
+      const doc = (event.target as Partial<Node> | null)?.ownerDocument ?? document;
+      return () => actions.focusAsk(doc);
+    }
     default:
       return null;
   }

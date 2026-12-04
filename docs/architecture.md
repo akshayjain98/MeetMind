@@ -348,8 +348,9 @@ sequenceDiagram
 - **Client control (M8):** `answer_cancel {answer_id}`; `answer_now` answers the interviewer's
   latest substantive turn even if detection skipped it (or flashes its answer if it already has
   one); `answer_redo {answer_id, length: "shorter"|"longer"}` answers the same question again one
-  step along the length scale (short → brief → standard → detailed → in-depth). Live hotkeys:
-  `A` answer now, `Esc` stop, `S` shorter, `L` longer.
+  step along the length scale (short → brief → standard → detailed → in-depth); `ask {text}` is a
+  quick lookup the user typed, answered tersely from the notes (`origin: "typed"`) alongside any
+  spoken answer. Live hotkeys: `A` answer now, `Esc` stop, `S` shorter, `L` longer, `/` lookup.
 - **Limits:**
   - Per-source token bucket: 2× real time sustained, 4 s burst, then close 4429.
   - 30 s idle timeout (close 4408), and 4 KB control messages.
@@ -445,7 +446,7 @@ process turn ─► backchannel? ─► drop
 ```
 
 - **Copilot** (one per meeting connection) is an `AudioConsumer` and the transcription consumer's
-  `TranscriptListener`: it gets speech start/stop and final segments, and handles `answer_cancel`, `answer_now` and `answer_redo`.
+  `TranscriptListener`: it gets speech start/stop and final segments, and handles `answer_cancel`, `answer_now`, `answer_redo` and `ask`.
   - It reloads recent conversation and answers on reconnect, for context and de-duplication.
   - Candidate (mic) lines are context only; they never trigger answers.
 - **Context:** a compact profile (≤ 4k characters) and project (≤ 8k, fields ≤ 1.5k each), the

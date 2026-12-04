@@ -6,7 +6,7 @@ from sqlalchemy import CheckConstraint, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import EMPTY_JSON_LIST, Base, TimestampMixin, UUIDPrimaryKeyMixin, str_enum
-from app.models.enums import AnswerStatus
+from app.models.enums import AnswerOrigin, AnswerStatus
 
 if TYPE_CHECKING:
     from app.models.meeting import Meeting
@@ -38,6 +38,11 @@ class AIAnswer(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # Set when the answer was served from the interview prep list instead of generated live.
     prepared_answer_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("prepared_answers.id", ondelete="SET NULL")
+    )
+    origin: Mapped[AnswerOrigin] = mapped_column(
+        str_enum(AnswerOrigin, "answer_origin"),
+        default=AnswerOrigin.DETECTED,
+        server_default=AnswerOrigin.DETECTED.value,
     )
     question_text: Mapped[str] = mapped_column(Text)
     question_hash: Mapped[str] = mapped_column(String(64))

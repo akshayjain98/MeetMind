@@ -292,6 +292,7 @@ describe("LiveMeetingController answers", () => {
     evidence: [],
     parent_answer_id: null,
     prepared_answer_id: null,
+    origin: "detected" as const,
     trigger_segment_id: null,
     llm_model: "fake:v1",
     first_token_ms: null,
@@ -310,6 +311,8 @@ describe("LiveMeetingController answers", () => {
     expect(t.latest().answers.items[0]?.answer_text).toBe("Hello");
     t.controller.cancelAnswer("a1");
     expect(socket.json.at(-1)).toEqual({ type: "answer_cancel", answer_id: "a1" });
+    t.controller.ask("p99 latency?");
+    expect(socket.json.at(-1)).toEqual({ type: "ask", text: "p99 latency?" });
     t.controller.answerNow();
     expect(socket.json.at(-1)).toEqual({ type: "answer_now" });
     t.controller.redoAnswer("a1", "shorter");

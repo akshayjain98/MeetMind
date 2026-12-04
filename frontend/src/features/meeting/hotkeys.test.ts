@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { hotkeyAction } from "./hotkeys";
 
 function actions() {
-  return { answerNow: vi.fn(), stop: vi.fn(), redo: vi.fn() };
+  return { answerNow: vi.fn(), stop: vi.fn(), redo: vi.fn(), focusAsk: vi.fn() };
 }
 
 describe("hotkeyAction", () => {
@@ -16,6 +16,18 @@ describe("hotkeyAction", () => {
     expect(a.answerNow).toHaveBeenCalledOnce();
     expect(a.stop).toHaveBeenCalledOnce();
     expect(a.redo.mock.calls).toEqual([["shorter"], ["longer"]]);
+  });
+
+  it("focuses the lookup box in the document the key was pressed in", () => {
+    const a = actions();
+    const other = document.implementation.createHTMLDocument("pip");
+    const button = other.createElement("button");
+    other.body.append(button);
+    let action: (() => void) | null = null;
+    button.addEventListener("keydown", (e) => (action = hotkeyAction(e, a)));
+    button.dispatchEvent(new KeyboardEvent("keydown", { key: "/", bubbles: true }));
+    action!();
+    expect(a.focusAsk).toHaveBeenCalledWith(other);
   });
 
   it("ignores other keys, modifiers, repeats and typing", () => {

@@ -44,6 +44,19 @@ test("interviewer question → streamed grounded answer → reviewed afterwards"
     await expect(page.getByRole("article", { name: `Answer to: ${QUESTION}` })).toHaveCount(1);
   });
 
+  await test.step("a typed lookup is answered alongside, from the notes", async () => {
+    await page.locator("body").click(); // focus the page, not a field
+    await page.keyboard.press("/");
+    const box = page.getByRole("textbox", { name: "Look something up in your notes" });
+    await expect(box).toBeFocused();
+    await box.fill("How is the ledger kept consistent?");
+    await box.press("Enter");
+    const lookup = page.getByRole("article", { name: "Answer to: How is the ledger kept consistent?" });
+    await expect(lookup).toHaveAttribute("aria-busy", "false", { timeout: 10_000 });
+    await expect(lookup.getByText("You looked up:")).toBeVisible();
+    await expect(lookup.locator("p").nth(1)).toContainText(/ledger|outbox|consumers/i);
+  });
+
   await test.step("the answer pops out into an always-on-top mini window", async () => {
     await page.getByRole("button", { name: "Pop out answers" }).click();
     await expect(page.getByRole("button", { name: "Close mini window" })).toBeVisible();
@@ -59,7 +72,10 @@ test("interviewer question → streamed grounded answer → reviewed afterwards"
           display: card ? doc!.defaultView!.getComputedStyle(card).display : null,
         };
       });
-    await expect.poll(mini).toEqual({ open: true, question: `Answer to: ${QUESTION}`, display: "grid" });
+    // It shows the newest answer: the lookup just made.
+    await expect
+      .poll(mini)
+      .toEqual({ open: true, question: "Answer to: How is the ledger kept consistent?", display: "grid" });
   });
 
   await test.step("end and review", async () => {
@@ -75,6 +91,6 @@ test("interviewer question → streamed grounded answer → reviewed afterwards"
     await page.getByRole("link", { name: "All meetings" }).click();
     const meetings = page.getByRole("list", { name: "Meetings" });
     await expect(meetings.getByText("Copilot round").first()).toBeVisible();
-    await expect(meetings.getByText("1 answer", { exact: true }).first()).toBeVisible();
+    await expect(meetings.getByText("2 answers", { exact: true }).first()).toBeVisible(); // + the lookup
   });
 });

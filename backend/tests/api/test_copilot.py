@@ -13,9 +13,10 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from app.copilot.answerer import AnswerGenerator
 from app.copilot.copilot import Copilot, MatchPrepared
 from app.copilot.detector import QuestionDetector
-from app.copilot.prompts import Detection
+from app.copilot.prompts import LOOKUP_SYSTEM, Detection
 from app.models import (
     AIAnswer,
+    AnswerOrigin,
     AnswerStatus,
     AudioSource,
     Meeting,
@@ -33,7 +34,12 @@ from app.providers.embeddings.hashing import HashingEmbeddingProvider
 from app.providers.llm import LLMError
 from app.providers.llm.fake import FakeLLM, T
 from app.rag.retriever import RetrievedChunk
-from app.realtime.protocol import AnswerCancelMessage, AnswerNowMessage, AnswerRedoMessage
+from app.realtime.protocol import (
+    AnswerCancelMessage,
+    AnswerNowMessage,
+    AnswerRedoMessage,
+    AskMessage,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -598,3 +604,53 @@ async def test_redo_of_a_prepared_answer_generates_a_fresh_one(
     second = rig.emitted.of("answer_completed")[1]["answer"]
     assert second["prepared_answer_id"] is None
     assert len(rig.llm.stream_calls) == 1
+
+
+def ask(text: str) -> AskMessage:
+    return AskMessage(type="ask", text=text)
+
+
+async def test_a_typed_lookup_is_answered_tersely(rig: Rig) -> None:
+    await rig.copilot.on_control(ask("When was the ledger built?"))
+    await wait_for(lambda: bool(rig.emitted.of("answer_completed")))
+    started = rig.emitted.of("answer_started")[0]["answer"]
+    assert (started["origin"], started["question_text"]) == ("typed", "When was the ledger built?")
+    assert rig.llm.stream_systems == [LOOKUP_SYSTEM]
+    assert rig.llm.json_calls == []  # no question detection for typed lookups
+    [answer] = await rig.answers()
+    assert answer.origin == AnswerOrigin.TYPED and answer.status is AnswerStatus.COMPLETED
+
+
+async def test_a_lookup_does_not_interrupt_the_spoken_answer(rig: Rig) -> None:
+    rig.llm._delay = 0.05
+    await rig.say("How did you build the ledger?")
+    await wait_for(lambda: bool(rig.emitted.of("answer_delta")))
+    await rig.copilot.on_control(ask("When was it built?"))
+    await wait_for(lambda: len(rig.emitted.of("answer_completed")) == 2, wait_s=10)
+    assert rig.emitted.of("answer_cancelled") == []
+    assert {a.origin for a in await rig.answers()} == {AnswerOrigin.DETECTED, AnswerOrigin.TYPED}
+
+
+async def test_a_lookup_is_not_a_duplicate_or_follow_up_anchor(rig: Rig) -> None:
+    await rig.copilot.on_control(ask("How did you build the ledger?"))
+    await wait_for(lambda: bool(rig.emitted.of("answer_completed")))
+    await rig.say("How did you build the ledger?")
+    await wait_for(lambda: len(rig.emitted.of("answer_completed")) == 2)
+    assert rig.emitted.of("question_duplicate") == []
+    lookup, spoken = await rig.answers()
+    assert lookup.origin == AnswerOrigin.TYPED and spoken.parent_answer_id is None
+
+
+async def test_a_lookup_can_be_stopped_but_not_redone(rig: Rig) -> None:
+    rig.llm._delay = 0.05
+    await rig.copilot.on_control(ask("When was the ledger built?"))
+    await wait_for(lambda: bool(rig.emitted.of("answer_delta")))
+    answer_id = uuid.UUID(rig.emitted.of("answer_started")[0]["answer"]["id"])
+    await rig.copilot.on_control(AnswerCancelMessage(type="answer_cancel", answer_id=answer_id))
+    await wait_for(lambda: bool(rig.emitted.of("answer_cancelled")))
+
+    await rig.copilot.on_control(
+        AnswerRedoMessage(type="answer_redo", answer_id=answer_id, length="longer")
+    )
+    await asyncio.sleep(0.1)
+    assert len(rig.emitted.of("answer_started")) == 1

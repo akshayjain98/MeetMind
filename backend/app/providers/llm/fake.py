@@ -53,6 +53,7 @@ class FakeLLM:
         self._delay = delay_s
         self.json_calls: list[str] = []
         self.stream_calls: list[str] = []
+        self.stream_systems: list[str] = []
 
     @property
     def model_id(self) -> str:
@@ -87,6 +88,7 @@ class FakeLLM:
 
     async def stream_text(self, *, system: str, prompt: str) -> AsyncIterator[str]:
         self.stream_calls.append(prompt)
+        self.stream_systems.append(system)
         # Evidence entries can span several lines; each runs until the next "[E<n>] (" marker.
         evidence = re.findall(
             r"^\[(E\d+)\] \(([^)]*)\) (.+?)(?=^\[E\d+\] \(|\Z)",

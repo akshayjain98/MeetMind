@@ -22,6 +22,7 @@ from app.realtime.protocol import (
     AnswerCancelMessage,
     AnswerNowMessage,
     AnswerRedoMessage,
+    AskMessage,
     CloseCode,
     PingMessage,
     ProtocolError,
@@ -174,7 +175,9 @@ class MeetingSession:
             elif isinstance(parsed, StopMessage):
                 await self._stop()
                 return
-            elif isinstance(parsed, AnswerCancelMessage | AnswerNowMessage | AnswerRedoMessage):
+            elif isinstance(
+                parsed, AnswerCancelMessage | AnswerNowMessage | AnswerRedoMessage | AskMessage
+            ):
                 for consumer in self._consumers:
                     handler = getattr(consumer, "on_control", None)
                     if handler is not None:

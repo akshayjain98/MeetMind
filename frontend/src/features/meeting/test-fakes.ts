@@ -149,6 +149,7 @@ export const answer = (o: Partial<AnswerRead> = {}): AnswerRead => ({
   evidence: [],
   parent_answer_id: null,
   prepared_answer_id: null,
+  origin: "detected",
   trigger_segment_id: null,
   llm_model: "fake:v1",
   first_token_ms: null,

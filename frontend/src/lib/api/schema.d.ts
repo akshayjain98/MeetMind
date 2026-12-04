@@ -489,6 +489,11 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AnswerOrigin
+         * @enum {string}
+         */
+        AnswerOrigin: "detected" | "typed";
         /** AnswerRead */
         AnswerRead: {
             /** Answer Text */
@@ -522,6 +527,7 @@ export interface components {
             meeting_id: string;
             /** Missing Information */
             missing_information: string[];
+            origin: components["schemas"]["AnswerOrigin"];
             /** Parent Answer Id */
             parent_answer_id: string | null;
             /** Prepared Answer Id */

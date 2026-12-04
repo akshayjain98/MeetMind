@@ -8,6 +8,7 @@ from app.realtime.protocol import (
     FRAME_HEADER,
     AnswerNowMessage,
     AnswerRedoMessage,
+    AskMessage,
     CloseCode,
     PingMessage,
     ProtocolError,
@@ -74,6 +75,8 @@ def test_parse_control_messages() -> None:
     )
     assert isinstance(redo, AnswerRedoMessage)
     assert redo.answer_id == answer_id and redo.length == "shorter"
+    ask = parse_client_message('{"type":"ask","text":"  p99 latency? "}')
+    assert isinstance(ask, AskMessage) and ask.text == "p99 latency?"
 
 
 @pytest.mark.parametrize(
@@ -87,6 +90,8 @@ def test_parse_control_messages() -> None:
         '{"type":"start","sources":["tab"],"sample_rate":48000}',
         '{"type":"ping","extra":1}',
         '{"type":"answer_redo","answer_id":"not-a-uuid","length":"shorter"}',
+        '{"type":"ask","text":" "}',
+        '{"type":"ask","text":"' + "x" * 501 + '"}',
         '{"type":"answer_redo","answer_id":"' + str(uuid.uuid4()) + '","length":"huge"}',
         '{"type":"ping","pad":"' + "x" * 5000 + '"}',
     ],

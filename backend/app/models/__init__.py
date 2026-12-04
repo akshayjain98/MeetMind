@@ -3,6 +3,7 @@
 from app.models.answer import AIAnswer
 from app.models.document import ProjectDocument
 from app.models.enums import (
+    AnswerOrigin,
     AnswerStatus,
     AudioSource,
     DocumentStatus,
@@ -21,6 +22,7 @@ from app.models.transcript import TranscriptSegment
 
 __all__ = [
     "AIAnswer",
+    "AnswerOrigin",
     "AnswerStatus",
     "AudioSource",
     "DocumentStatus",

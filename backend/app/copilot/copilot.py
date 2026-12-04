@@ -5,7 +5,9 @@ detects questions, suppresses duplicates, and streams grounded answers. At most 
 generates at a time: a new question cancels the previous one.
 
 The user can also steer it: answer the latest turn now (when detection missed it or the
-interviewer trailed off), or redo an answer shorter or longer.
+interviewer trailed off), redo an answer shorter or longer, or type a quick lookup. Lookups run
+alongside the spoken answer instead of replacing it, and stay out of duplicate and follow-up
+tracking, which is about the interviewer's questions.
 
 When the question matches one the user prepared before the interview, that answer is served
 straight away instead of being generated.
@@ -31,6 +33,7 @@ from app.copilot.text import is_backchannel, looks_like_question, question_hash,
 from app.core.logging import get_logger
 from app.models import (
     AIAnswer,
+    AnswerOrigin,
     AnswerStatus,
     AudioSource,
     Meeting,
@@ -47,6 +50,7 @@ from app.realtime.protocol import (
     AnswerCancelMessage,
     AnswerNowMessage,
     AnswerRedoMessage,
+    AskMessage,
     AudioFrame,
     SourceState,
 )
@@ -141,6 +145,7 @@ class Copilot:
         self._last_answer_id: uuid.UUID | None = None
         self._last_turn: _Turn | None = None
         self._asked: dict[uuid.UUID, _Asked] = {}
+        self._lookups: dict[uuid.UUID, asyncio.Task[None]] = {}
         self._log = logger.bind(meeting_id=str(meeting_id))
 
     async def on_start(self, meeting_id: uuid.UUID, sources: list[AudioSource]) -> None:
@@ -214,12 +219,40 @@ class Copilot:
             active = self._active
             if active is not None and active.answer_id == message.answer_id:
                 active.task.cancel()
+            elif (lookup := self._lookups.get(message.answer_id)) is not None:
+                lookup.cancel()
         # Both can wait on detection or the turn lock: run them off the socket's receive loop.
         elif isinstance(message, AnswerNowMessage):
             self._spawn(self._answer_now())
         elif isinstance(message, AnswerRedoMessage):
             step = -1 if message.length == "shorter" else 1
             self._spawn(self._redo(message.answer_id, step=step))
+        elif isinstance(message, AskMessage):
+            self._spawn(self._ask(message.text))
+
+    async def _ask(self, text: str) -> None:
+        """A typed lookup: answered tersely from the notes, next to whatever else is showing."""
+        if self._context is None:
+            return
+        async with self._session_factory() as db:
+            answer = AIAnswer(
+                meeting_id=self._meeting_id,
+                origin=AnswerOrigin.TYPED,
+                question_text=text,
+                question_hash=question_hash(text),
+                status=AnswerStatus.STREAMING,
+                llm_provider=self._llm_model_id.split(":", 1)[0],
+                llm_model=self._llm_model_id,
+            )
+            db.add(answer)
+            await db.commit()
+            await db.refresh(answer)
+        self._log.info("lookup_asked", answer_id=str(answer.id))
+        await self._emit({"type": "answer_started", "answer": answer_payload(answer)})
+        history = self._history[-self.HISTORY_LINES :]
+        self._lookups[answer.id] = self._spawn(
+            self._run_answer(answer.id, text, history, None, None, lookup=True)
+        )
 
     async def _answer_now(self) -> None:
         """Answer the latest interviewer turn, whatever detection made of it."""
@@ -283,7 +316,11 @@ class Copilot:
         """An answer from before a reconnect: its question, with today's conversation."""
         async with self._session_factory() as db:
             answer = await db.get(AIAnswer, answer_id)
-        if answer is None or answer.meeting_id != self._meeting_id:
+        if (
+            answer is None
+            or answer.meeting_id != self._meeting_id
+            or answer.origin == AnswerOrigin.TYPED  # a lookup has no spoken length to change
+        ):
             return None
         return _Asked(
             answer.question_text,
@@ -571,6 +608,8 @@ class Copilot:
         chunks: list[RetrievedChunk] | None,
         speech_ended_at: float | None,
         length: str | None = None,
+        *,
+        lookup: bool = False,
     ) -> None:
         assert self._context is not None
         parts: list[str] = []
@@ -585,7 +624,13 @@ class Copilot:
 
         try:
             result = await self._generator.generate(
-                self._context, history, question, on_delta, chunks=chunks, length=length
+                self._context,
+                history,
+                question,
+                on_delta,
+                chunks=chunks,
+                length=length,
+                lookup=lookup,
             )
         except asyncio.CancelledError:
             await self._finish_shielded(
@@ -617,6 +662,7 @@ class Copilot:
         finally:
             if self._active is not None and self._active.answer_id == answer_id:
                 self._active = None
+            self._lookups.pop(answer_id, None)
         await self._finish_shielded(
             answer_id,
             AnswerStatus.COMPLETED,

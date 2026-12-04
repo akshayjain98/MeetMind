@@ -4,7 +4,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
-from app.models import AnswerStatus, MeetingStatus
+from app.models import AnswerOrigin, AnswerStatus, MeetingStatus
 
 
 class AnswerRead(BaseModel):
@@ -15,6 +15,7 @@ class AnswerRead(BaseModel):
     question_text: str
     answer_text: str
     status: AnswerStatus
+    origin: AnswerOrigin
     missing_information: list[str]
     evidence: list[dict[str, Any]]
     parent_answer_id: uuid.UUID | None

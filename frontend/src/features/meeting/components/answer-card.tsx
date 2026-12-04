@@ -54,6 +54,7 @@ export function AnswerCard({
 }: AnswerCardProps) {
   const streaming = answer.status === "streaming";
   const status = STATUS[answer.status];
+  const typed = answer.origin === "typed";
   const { opener, points } = splitAnswer(answer.answer_text);
   const cursor = streaming && answer.answer_text && (
     <span className="ml-0.5 inline-block h-[1em] w-0.5 animate-pulse bg-current align-middle" aria-hidden />
@@ -70,7 +71,7 @@ export function AnswerCard({
     >
       <div className="flex items-start gap-2">
         <p className="text-muted-foreground min-w-0 flex-1 text-sm">
-          <span className="text-foreground font-medium">Q: </span>
+          <span className="text-foreground font-medium">{typed ? "You looked up: " : "Q: "}</span>
           {answer.question_text}
           {answer.parent_answer_id && (
             <Badge variant="outline" className="ml-2 align-middle">
@@ -91,7 +92,9 @@ export function AnswerCard({
         )}
       </div>
 
-      {streaming && !answer.answer_text ? (
+      {streaming && !answer.answer_text && typed ? (
+        <p className="text-muted-foreground text-sm">Looking it up…</p>
+      ) : streaming && !answer.answer_text ? (
         // Nothing to read yet: offer a natural line to say, so the pause doesn't show.
         <p className={cn("text-muted-foreground", prominent ? "text-lg" : "text-sm")}>
           {prominent ? (
@@ -131,7 +134,7 @@ export function AnswerCard({
         </div>
       )}
 
-      {onRedo && !streaming && (
+      {onRedo && !streaming && !typed && (
         <div className="flex gap-2">
           <Button variant="outline" size="sm" onClick={() => onRedo("shorter")} aria-keyshortcuts="S">
             <MinusIcon aria-hidden /> Shorter <Kbd>S</Kbd>

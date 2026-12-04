@@ -69,6 +69,19 @@ describe("AnswerCard", () => {
     expect(screen.getByText("Prepared")).toBeInTheDocument();
   });
 
+  it("shows a typed lookup without spoken-answer controls", () => {
+    render(
+      <AnswerCard
+        answer={answer({ origin: "typed", question_text: "p99 latency?", answer_text: "" })}
+        prominent
+        onRedo={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("You looked up:")).toBeInTheDocument();
+    expect(screen.getByText("Looking it up…")).toBeInTheDocument();
+    expect(screen.queryByText("Say while it loads:")).not.toBeInTheDocument();
+  });
+
   it("explains failures", () => {
     render(<AnswerCard answer={answer({ status: "failed", error_message: "Model request timed out." })} />);
     expect(screen.getByText("Failed")).toBeInTheDocument();
@@ -101,6 +114,18 @@ describe("AnswersPanel", () => {
     await user.click(screen.getByRole("button", { name: /Longer/ }));
     expect(onAnswerNow).toHaveBeenCalledOnce();
     expect(onRedo).toHaveBeenCalledWith("a1", "longer");
+  });
+
+  it("sends a typed lookup and clears the box", async () => {
+    const onAsk = vi.fn();
+    render(<AnswersPanel answers={EMPTY_ANSWERS} onCancel={vi.fn()} onAsk={onAsk} />);
+    const user = userEvent.setup();
+    const box = screen.getByRole("textbox", { name: "Look something up in your notes" });
+    await user.type(box, "  p99 latency? {Enter}");
+    expect(onAsk).toHaveBeenCalledWith("p99 latency?");
+    expect(box).toHaveValue("");
+    await user.type(box, "x{Enter}"); // too short to send
+    expect(onAsk).toHaveBeenCalledOnce();
   });
 
   it("invites questions when empty", () => {

@@ -386,3 +386,14 @@ field" check avoids `instanceof HTMLElement`, which fails across windows. The wi
 the meeting ends. Browsers without the API don't show the button.
 **Trade-off:** Chromium only. Firefox and Safari don't support Document PiP yet, but live tab-audio
 capture already requires Chrome or Edge.
+
+### D60. Typed lookups run beside the spoken answer and stay out of question tracking
+Mid-interview, the user can type a quick question ("p99 latency?") and get the fact from their
+notes, silently. It's an `ask` message on the meeting socket. The copilot answers it with
+`LOOKUP_SYSTEM` (at most two lines, facts first, "Not in your notes." when they don't say) using
+the same retrieval and grounding as spoken answers, and skips question detection. The answer is
+stored with `origin = "typed"` (migration 0006), so the review screen can tell lookups apart.
+A lookup doesn't cancel the spoken answer being written: the user may be reading it aloud. It
+doesn't take part in duplicate suppression or follow-up linking, which track the interviewer's
+questions, and it can't be redone shorter or longer. `/` focuses the box in the page or the mini
+window, and Esc leaves it so the single-key shortcuts work again.

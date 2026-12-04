@@ -9,7 +9,7 @@ Client → server
         offset 8  u32  capture timestamp, ms since the client started capturing
         offset 12 ...  PCM16LE mono samples at 16 kHz
   * JSON text messages: ``start``, ``source_state``, ``stop``, ``ping``, ``answer_cancel``,
-    ``answer_now``, ``answer_redo`` (see ClientMessage).
+    ``answer_now``, ``answer_redo``, ``ask`` (see ClientMessage).
 
 Server → client: JSON events ``ready``, ``audio_stats``, ``pong``, ``error``, ``meeting_ended``.
 
@@ -25,7 +25,14 @@ from dataclasses import dataclass
 from enum import IntEnum
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    TypeAdapter,
+    field_validator,
+)
 
 from app.models import AudioSource
 
@@ -157,8 +164,15 @@ class AnswerRedoMessage(_Message):
     length: Literal["shorter", "longer"]
 
 
+class AskMessage(_Message):
+    """A quick lookup the user typed during the meeting ("p99 latency?")."""
+
+    type: Literal["ask"]
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=500)]
+
+
 # Messages about suggested answers: the session hands them to its consumers.
-AnswerControlMessage = AnswerCancelMessage | AnswerNowMessage | AnswerRedoMessage
+AnswerControlMessage = AnswerCancelMessage | AnswerNowMessage | AnswerRedoMessage | AskMessage
 
 AnyClientMessage = (
     StartMessage | SourceStateMessage | StopMessage | PingMessage | AnswerControlMessage

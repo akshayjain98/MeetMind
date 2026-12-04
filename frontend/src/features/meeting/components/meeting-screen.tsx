@@ -15,6 +15,7 @@ import { useMeetingHotkeys } from "../hotkeys";
 import { useMiniWindow } from "../pip";
 import { useLiveMeeting } from "../store";
 import { AnswersPanel } from "./answers-panel";
+import { focusAskInput } from "./ask-box";
 import { Elapsed } from "./elapsed";
 import { MeetingSetup } from "./meeting-setup";
 import { MiniAnswerView } from "./mini-answer-view";
@@ -29,6 +30,7 @@ export function MeetingScreen() {
   const cancelAnswer = useLiveMeeting((s) => s.cancelAnswer);
   const answerNow = useLiveMeeting((s) => s.answerNow);
   const redoAnswer = useLiveMeeting((s) => s.redoAnswer);
+  const ask = useLiveMeeting((s) => s.ask);
   const { phase } = snapshot;
   const inMeeting =
     phase === "live" || phase === "reconnecting" || phase === "stopping";
@@ -49,8 +51,10 @@ export function MeetingScreen() {
         if (latest?.status === "streaming") cancelAnswer(latest.id);
       },
       redo: (length) => {
-        if (latest) redoAnswer(latest.id, length);
+        // A lookup has no spoken length to change.
+        if (latest && latest.origin !== "typed") redoAnswer(latest.id, length);
       },
+      focusAsk: focusAskInput,
     },
     mini.window,
   );
@@ -160,6 +164,7 @@ export function MeetingScreen() {
             onAnswerNow={answerNow}
             onCancel={cancelAnswer}
             onRedo={redoAnswer}
+            onAsk={ask}
           />,
           mini.window.document.body,
         )}
@@ -171,6 +176,7 @@ export function MeetingScreen() {
           onCancel={cancelAnswer}
           onAnswerNow={phase === "live" ? answerNow : undefined}
           onRedo={phase === "live" ? redoAnswer : undefined}
+          onAsk={phase === "live" ? ask : undefined}
         />
 
         <div className="grid content-start gap-4">

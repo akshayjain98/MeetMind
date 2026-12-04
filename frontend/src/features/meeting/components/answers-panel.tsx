@@ -8,6 +8,7 @@ import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/componen
 import type { AnswersState } from "../answers";
 import type { RedoLength } from "../controller";
 import { AnswerCard, Kbd } from "./answer-card";
+import { AskBox } from "./ask-box";
 
 interface AnswersPanelProps {
   answers: AnswersState;
@@ -15,10 +16,12 @@ interface AnswersPanelProps {
   /** Answer the interviewer's latest turn now. */
   onAnswerNow?: () => void;
   onRedo?: (answerId: string, length: RedoLength) => void;
+  /** A quick lookup typed during the meeting. */
+  onAsk?: (text: string) => void;
 }
 
 /** Latest answer big and readable at a glance; earlier ones stacked below. */
-export function AnswersPanel({ answers, onCancel, onAnswerNow, onRedo }: AnswersPanelProps) {
+export function AnswersPanel({ answers, onCancel, onAnswerNow, onRedo, onAsk }: AnswersPanelProps) {
   // A repeated question flashes the earlier answer once (CSS animation). Re-keying the card
   // with the duplicate counter restarts the animation each time; no timers needed.
   const { highlightedId, highlightSeq } = answers;
@@ -48,6 +51,7 @@ export function AnswersPanel({ answers, onCancel, onAnswerNow, onRedo }: Answers
         )}
       </CardHeader>
       <CardContent className="grid gap-4" aria-live="polite">
+        {onAsk && <AskBox onAsk={onAsk} />}
         {!latest ? (
           <p className="text-muted-foreground text-sm">
             When the interviewer asks about you or your project, a suggested answer appears here.
