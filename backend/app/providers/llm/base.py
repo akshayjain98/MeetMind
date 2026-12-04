@@ -21,3 +21,7 @@ class LLMProvider(Protocol):
     def stream_text(self, *, system: str, prompt: str) -> AsyncIterator[str]:
         """Stream a text response as it is generated."""
         ...
+
+    async def warm_up(self) -> None:
+        """Open a connection ahead of the first real request. Best effort: never raises."""
+        ...

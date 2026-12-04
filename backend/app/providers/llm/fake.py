@@ -38,6 +38,9 @@ class FakeLLM:
     def model_id(self) -> str:
         return "fake:v1"
 
+    async def warm_up(self) -> None:
+        return None
+
     async def generate_json(self, *, system: str, prompt: str, schema: type[T]) -> T:
         self.json_calls.append(prompt)
         if schema is not Detection:

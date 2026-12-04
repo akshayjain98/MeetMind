@@ -32,6 +32,7 @@ from app.core.security import (
 )
 from app.db.session import create_engine, create_session_factory
 from app.providers.embeddings import build_embedding_provider
+from app.providers.gemini_client import build_gemini_client
 from app.providers.llm import build_llm
 from app.rag.indexer import ChunkingConfig, KnowledgeIndexer
 from app.rag.retriever import RetrievedChunk, Retriever
@@ -54,20 +55,22 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.engine = engine
     app.state.session_factory = session_factory
 
-    embedder = build_embedding_provider(settings)
+    # One connection pool for every Gemini call (see gemini_client.py).
+    gemini = build_gemini_client(settings)
+    embedder = build_embedding_provider(settings, gemini)
     storage: LocalFileStorage = app.state.file_storage
     chunking = ChunkingConfig(size=settings.rag_chunk_size, overlap=settings.rag_chunk_overlap)
     worker = IngestionWorker(
         session_factory,
         lambda session: KnowledgeIndexer(session, embedder, storage, chunking),
     )
-    transcriber = build_transcriber(settings)
+    transcriber = build_transcriber(settings, gemini)
     segmenter_config = SegmenterConfig(
         silence_ms=settings.stt_silence_ms, max_utterance_ms=settings.stt_max_utterance_ms
     )
     app.state.transcriber = transcriber
     # Live audio consumers, created per meeting connection.
-    llm = build_llm(settings)
+    llm = build_llm(settings, gemini)
     app.state.llm = llm
     detector = QuestionDetector(llm)
 
@@ -110,6 +113,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         await worker.stop()
+        if gemini is not None:
+            await gemini.aio.aclose()
         await engine.dispose()
         logger.info("shutdown")
 

@@ -489,7 +489,7 @@ Model names are configuration, not code.
 ## 8. Observability
 
 Structured JSON logs with `request_id` and `meeting_id` context. Answer latency (`first_token_ms`,
-`total_ms`) is persisted per answer for tuning.
+`total_ms`, and end-to-end `speech_to_first_token_ms`, D56) is persisted per answer for tuning.
 
 ## 9. Milestones
 

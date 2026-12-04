@@ -78,20 +78,32 @@ class AnswerGenerator:
         self._retrieve = retrieve
         self._clock = clock
 
+    async def warm_up(self) -> None:
+        await self._llm.warm_up()
+
+    async def retrieve(self, project_id: uuid.UUID, query: str) -> list[RetrievedChunk]:
+        """Evidence for a question. Never raises: no evidence is better than no answer, since
+        profile and project facts still apply."""
+        try:
+            return await self._retrieve(project_id, query)
+        except Exception:
+            logger.warning("answer_retrieval_failed", exc_info=True)
+            return []
+
     async def generate(
         self,
         context: CopilotContext,
         history: list[Line],
         question: str,
         on_delta: OnDelta,
+        *,
+        chunks: list[RetrievedChunk] | None = None,
     ) -> AnswerResult:
+        """``chunks``: evidence already retrieved for this question (the copilot fetches it while
+        detection runs). Retrieved here when not given."""
         started = self._clock()
-        try:
-            chunks = await self._retrieve(context.project_id, question)
-        except Exception:
-            # No evidence is better than no answer: profile and project facts still apply.
-            logger.warning("answer_retrieval_failed", exc_info=True)
-            chunks = []
+        if chunks is None:
+            chunks = await self.retrieve(context.project_id, question)
         evidence = to_evidence(chunks)
 
         splitter = MetaSplitter()

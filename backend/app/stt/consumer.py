@@ -29,16 +29,21 @@ logger = get_logger(__name__)
 
 
 def _call_on_final(
-    listener: "TranscriptListener", *, segment: TranscriptSegment
+    listener: "TranscriptListener", *, segment: TranscriptSegment, speech_ended_at: float
 ) -> Awaitable[None]:
-    return listener.on_final(segment)
+    return listener.on_final(segment, speech_ended_at=speech_ended_at)
 
 
 class TranscriptListener(Protocol):
     """Gets told about speech activity and finished segments (the answer copilot)."""
 
     async def on_speech(self, source: AudioSource, speaking: bool) -> None: ...
-    async def on_final(self, segment: TranscriptSegment) -> None: ...
+    async def on_final(
+        self, segment: TranscriptSegment, *, speech_ended_at: float | None = None
+    ) -> None:
+        """``speech_ended_at``: when the VAD saw the utterance end (consumer clock, monotonic s),
+        so listeners can measure latency from the moment the speaker went quiet."""
+        ...
 
 
 # Sources are kept separate end to end, which is what tells us who is speaking.
@@ -86,7 +91,8 @@ class TranscriptionConsumer:
         self._hints = TranscriptionHints()
         self._next_sequence = 0
         self._segmenters: dict[AudioSource, UtteranceSegmenter] = {}
-        self._queues: dict[AudioSource, asyncio.Queue[UtteranceEnded | None]] = {}
+        # Finished utterances awaiting transcription, with the time their speech ended.
+        self._queues: dict[AudioSource, asyncio.Queue[tuple[UtteranceEnded, float] | None]] = {}
         self._workers: dict[AudioSource, asyncio.Task[None]] = {}
         self._partial_tasks: dict[AudioSource, asyncio.Task[None]] = {}
         self._finalizing: set[str] = set()  # utterances whose final is queued: drop late partials
@@ -157,12 +163,18 @@ class TranscriptionConsumer:
                     "utterance_id": event.utterance_id,
                 }
             )
+            ended_at = self._clock()
             await self._notify(lambda listener: listener.on_speech(source, False))
             self._finalizing.add(event.utterance_id)
+            # A partial still in flight is for this utterance, and its text would be dropped
+            # (it's finalizing): stop waiting on it.
+            stale = self._partial_tasks.pop(source, None)
+            if stale is not None:
+                stale.cancel()
             if event.discarded:
                 await self._emit({"type": "transcript_discard", "utterance_id": event.utterance_id})
             else:
-                self._queues[source].put_nowait(event)
+                self._queues[source].put_nowait((event, ended_at))
 
     async def _partial(self, source: AudioSource, event: InterimReady) -> None:
         try:
@@ -185,11 +197,13 @@ class TranscriptionConsumer:
         except Exception:
             self._log.exception("stt_partial_failed")
         finally:
-            self._partial_tasks.pop(source, None)
+            if self._partial_tasks.get(source) is asyncio.current_task():
+                del self._partial_tasks[source]
 
     async def _final_worker(self, source: AudioSource) -> None:
         queue = self._queues[source]
-        while (event := await queue.get()) is not None:
+        while (item := await queue.get()) is not None:
+            event, ended_at = item
             try:
                 transcript = await self._transcriber.transcribe(event.pcm, self._hints)
             except TranscriptionError as exc:
@@ -218,7 +232,9 @@ class TranscriptionConsumer:
                     "segment": segment_payload(segment),
                 }
             )
-            await self._notify(functools.partial(_call_on_final, segment=segment))
+            await self._notify(
+                functools.partial(_call_on_final, segment=segment, speech_ended_at=ended_at)
+            )
 
     async def _persist(
         self, source: AudioSource, event: UtteranceEnded, text: str, language: str | None

@@ -22,6 +22,7 @@ class AnswerRead(BaseModel):
     llm_model: str | None
     first_token_ms: int | None
     total_ms: int | None
+    speech_to_first_token_ms: int | None
     error_message: str | None
     created_at: datetime
     completed_at: datetime | None

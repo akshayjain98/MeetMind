@@ -1,6 +1,6 @@
 "use client";
 
-import { CircleAlertIcon, FileTextIcon, SquareIcon } from "lucide-react";
+import { CircleAlertIcon, FileTextIcon, SquareIcon, TimerIcon } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -17,11 +17,36 @@ interface AnswerCardProps {
   answer: AnswerRead;
   prominent?: boolean;
   highlighted?: boolean;
+  /** Show how long the answer took to start (meeting review, for tuning). */
+  showTiming?: boolean;
   onCancel?: () => void;
 }
 
+export function formatSeconds(ms: number): string {
+  return `${(ms / 1000).toFixed(1)} s`;
+}
+
+/** Median end-to-end response time (interviewer stops speaking → first word), if any were timed. */
+export function medianResponseMs(answers: AnswerRead[]): number | null {
+  const times = answers
+    .map((a) => a.speech_to_first_token_ms)
+    .filter((ms): ms is number => ms != null)
+    .sort((a, b) => a - b);
+  const mid = Math.floor(times.length / 2);
+  const upper = times[mid];
+  if (upper === undefined) return null;
+  const lower = times[mid - 1];
+  return times.length % 2 || lower === undefined ? upper : Math.round((lower + upper) / 2);
+}
+
 /** One question with its suggested answer. `prominent` is the large, glanceable live version. */
-export function AnswerCard({ answer, prominent = false, highlighted = false, onCancel }: AnswerCardProps) {
+export function AnswerCard({
+  answer,
+  prominent = false,
+  highlighted = false,
+  showTiming = false,
+  onCancel,
+}: AnswerCardProps) {
   const streaming = answer.status === "streaming";
   const status = STATUS[answer.status];
   return (
@@ -80,6 +105,20 @@ export function AnswerCard({ answer, prominent = false, highlighted = false, onC
             </ul>
           </div>
         </div>
+      )}
+
+      {showTiming && answer.speech_to_first_token_ms != null && (
+        <p
+          className="text-muted-foreground flex items-center gap-1.5 text-xs"
+          title={
+            answer.first_token_ms != null
+              ? `Writing the answer took ${formatSeconds(answer.first_token_ms)} of this; the rest was hearing, transcribing and recognising the question.`
+              : undefined
+          }
+        >
+          <TimerIcon className="size-3.5" aria-hidden />
+          Started {formatSeconds(answer.speech_to_first_token_ms)} after the question ended
+        </p>
       )}
 
       {answer.evidence.length > 0 && (

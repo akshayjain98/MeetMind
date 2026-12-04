@@ -12,7 +12,7 @@ import uuid
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, TypeVar
 
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -21,7 +21,7 @@ from app.copilot.answerer import AnswerGenerator
 from app.copilot.context import CopilotContext, build_context
 from app.copilot.detector import QuestionDetector, should_answer
 from app.copilot.prompts import Line
-from app.copilot.text import looks_like_question, question_hash, similarity
+from app.copilot.text import is_backchannel, looks_like_question, question_hash, similarity
 from app.core.logging import get_logger
 from app.models import (
     AIAnswer,
@@ -34,11 +34,14 @@ from app.models import (
     UserProfile,
 )
 from app.providers.llm import LLMError
+from app.rag.retriever import RetrievedChunk
 from app.realtime.audio import EmitFn
 from app.realtime.protocol import AnswerCancelMessage, AudioFrame, SourceState
 from app.schemas.answer import AnswerRead
 
 logger = get_logger(__name__)
+
+T = TypeVar("T")
 
 
 @dataclass
@@ -63,6 +66,9 @@ class Copilot:
     HISTORY_LINES = 12
     DUPLICATE_WINDOW_S = 600.0
     SIMILARITY_THRESHOLD = 0.8
+    # Evidence fetched for the raw turn (while detection runs) is reused when the standalone
+    # rewrite didn't change what is being asked; otherwise it's fetched again for the rewrite.
+    PREFETCH_REUSE_SIMILARITY = 0.6
 
     def __init__(
         self,
@@ -87,6 +93,7 @@ class Copilot:
         self._context: CopilotContext | None = None
         self._history: list[Line] = []
         self._pending: list[TranscriptSegment] = []
+        self._pending_ended_at: float | None = None  # when the pending turn's speech ended
         self._gap_task: asyncio.Task[None] | None = None
         self._turn_lock = asyncio.Lock()
         self._tasks: set[asyncio.Task[Any]] = set()
@@ -96,6 +103,8 @@ class Copilot:
         self._log = logger.bind(meeting_id=str(meeting_id))
 
     async def on_start(self, meeting_id: uuid.UUID, sources: list[AudioSource]) -> None:
+        # Connect to the model now, so the first question doesn't pay for the handshake.
+        self._spawn(self._generator.warm_up())
         async with self._session_factory() as db:
             row = (
                 await db.execute(
@@ -188,11 +197,14 @@ class Copilot:
         elif self._pending and self._gap_task is None:
             self._schedule_turn(delay=self._turn_gap_s)
 
-    async def on_final(self, segment: TranscriptSegment) -> None:
+    async def on_final(
+        self, segment: TranscriptSegment, *, speech_ended_at: float | None = None
+    ) -> None:
         if segment.speaker_role != SpeakerRole.INTERVIEWER:
             self._history.append(_line(segment))
             return
         self._pending.append(segment)
+        self._pending_ended_at = speech_ended_at
         turn = " ".join(s.text for s in self._pending)
         # Complete-looking questions go straight away; otherwise give the interviewer a moment.
         self._schedule_turn(delay=0.0 if looks_like_question(turn) else self._turn_gap_s)
@@ -212,17 +224,40 @@ class Copilot:
     async def _process_turn(self) -> None:
         async with self._turn_lock:
             segments, self._pending = self._pending, []
+            speech_ended_at, self._pending_ended_at = self._pending_ended_at, None
             if not segments or self._context is None:
                 return
             turn = " ".join(s.text for s in segments)
             history = self._history[-self.HISTORY_LINES :]
             self._history.extend(_line(s) for s in segments)
 
-            detection = await self._detector.detect(self._context, history, turn)
-            if not should_answer(detection):
-                return
-            assert detection is not None
-            question = detection.standalone_question.strip() or turn
+            # Retrieval doesn't depend on detection's verdict for most questions: start it now
+            # so its embedding + vector search overlap the detection call.
+            prefetch = (
+                None
+                if is_backchannel(turn)
+                else self._spawn(self._generator.retrieve(self._context.project_id, turn))
+            )
+            try:
+                detect_started = self._clock()
+                detection = await self._detector.detect(self._context, history, turn)
+                detect_ms = round((self._clock() - detect_started) * 1000)
+                if not should_answer(detection):
+                    return
+                assert detection is not None
+                question = detection.standalone_question.strip() or turn
+                chunks = await self._reuse_prefetch(
+                    prefetch, turn, question, detection.is_follow_up
+                )
+            finally:
+                if prefetch is not None and not prefetch.done():
+                    prefetch.cancel()
+            self._log.info(
+                "question_detected",
+                detect_ms=detect_ms,
+                prefetch_reused=chunks is not None,
+                since_speech_end_ms=_elapsed_ms(self._clock(), speech_ended_at),
+            )
 
             duplicate = self._find_duplicate(question)
             if duplicate is not None:
@@ -240,7 +275,27 @@ class Copilot:
                 trigger=segments[-1].id,
                 parent=self._last_answer_id if detection.is_follow_up else None,
                 history=[*history, Line("Interviewer", turn)],
+                chunks=chunks,
+                speech_ended_at=speech_ended_at,
             )
+
+    async def _reuse_prefetch(
+        self,
+        prefetch: "asyncio.Task[list[RetrievedChunk]] | None",
+        turn: str,
+        question: str,
+        is_follow_up: bool,
+    ) -> list[RetrievedChunk] | None:
+        """The evidence retrieved for the raw turn, if it suits the standalone question.
+
+        A follow-up's rewrite pulls in context the turn lacked ("why that one?" → "why Redis
+        for caching?"), so it needs its own search unless the wording barely changed.
+        """
+        if prefetch is None:
+            return None
+        if is_follow_up and similarity(turn, question) < self.PREFETCH_REUSE_SIMILARITY:
+            return None
+        return await prefetch
 
     def _find_duplicate(self, question: str) -> uuid.UUID | None:
         now, digest = self._clock(), question_hash(question)
@@ -261,6 +316,8 @@ class Copilot:
         trigger: uuid.UUID,
         parent: uuid.UUID | None,
         history: list[Line],
+        chunks: list[RetrievedChunk] | None = None,
+        speech_ended_at: float | None = None,
     ) -> None:
         await self._cancel_active()
         async with self._session_factory() as db:
@@ -280,27 +337,47 @@ class Copilot:
         self._recent.append(_Recent(question, answer.question_hash, answer.id, self._clock()))
         self._last_answer_id = answer.id
         await self._emit({"type": "answer_started", "answer": answer_payload(answer)})
-        task = self._spawn(self._run_answer(answer.id, question, history))
+        task = self._spawn(self._run_answer(answer.id, question, history, chunks, speech_ended_at))
         self._active = _Active(answer.id, task)
 
-    async def _run_answer(self, answer_id: uuid.UUID, question: str, history: list[Line]) -> None:
+    async def _run_answer(
+        self,
+        answer_id: uuid.UUID,
+        question: str,
+        history: list[Line],
+        chunks: list[RetrievedChunk] | None,
+        speech_ended_at: float | None,
+    ) -> None:
         assert self._context is not None
         parts: list[str] = []
+        speech_to_first_token_ms: int | None = None
 
         async def on_delta(text: str) -> None:
+            nonlocal speech_to_first_token_ms
+            if not parts:
+                speech_to_first_token_ms = _elapsed_ms(self._clock(), speech_ended_at)
             parts.append(text)
             await self._emit({"type": "answer_delta", "answer_id": str(answer_id), "text": text})
 
         try:
-            result = await self._generator.generate(self._context, history, question, on_delta)
+            result = await self._generator.generate(
+                self._context, history, question, on_delta, chunks=chunks
+            )
         except asyncio.CancelledError:
             await self._finish_shielded(
-                answer_id, AnswerStatus.CANCELLED, text="".join(parts).strip()
+                answer_id,
+                AnswerStatus.CANCELLED,
+                text="".join(parts).strip(),
+                speech_to_first_token_ms=speech_to_first_token_ms,
             )
             raise
         except LLMError as exc:
             await self._finish_shielded(
-                answer_id, AnswerStatus.FAILED, text="".join(parts), error=str(exc)
+                answer_id,
+                AnswerStatus.FAILED,
+                text="".join(parts),
+                error=str(exc),
+                speech_to_first_token_ms=speech_to_first_token_ms,
             )
             return
         except Exception:
@@ -310,6 +387,7 @@ class Copilot:
                 AnswerStatus.FAILED,
                 text="".join(parts),
                 error="Answer generation failed.",
+                speech_to_first_token_ms=speech_to_first_token_ms,
             )
             return
         finally:
@@ -323,6 +401,7 @@ class Copilot:
             evidence=result.evidence,
             first_token_ms=result.first_token_ms,
             total_ms=result.total_ms,
+            speech_to_first_token_ms=speech_to_first_token_ms,
         )
 
     async def _finish_shielded(
@@ -355,6 +434,7 @@ class Copilot:
         evidence: list[dict[str, Any]] | None = None,
         first_token_ms: int | None = None,
         total_ms: int | None = None,
+        speech_to_first_token_ms: int | None = None,
         error: str | None = None,
     ) -> None:
         if status != AnswerStatus.COMPLETED:
@@ -370,6 +450,7 @@ class Copilot:
             answer.evidence = evidence or []
             answer.first_token_ms = first_token_ms
             answer.total_ms = total_ms
+            answer.speech_to_first_token_ms = speech_to_first_token_ms
             answer.error_message = error
             answer.completed_at = datetime.now(UTC)
             await db.commit()
@@ -380,7 +461,13 @@ class Copilot:
             AnswerStatus.FAILED: "answer_failed",
         }[status]
         await self._emit({"type": kind, "answer": answer_payload(answer)})
-        self._log.info("answer_finished", status=status.value, total_ms=total_ms)
+        self._log.info(
+            "answer_finished",
+            status=status.value,
+            first_token_ms=first_token_ms,
+            total_ms=total_ms,
+            speech_to_first_token_ms=speech_to_first_token_ms,
+        )
 
     async def _cancel_active(self) -> None:
         active, self._active = self._active, None
@@ -392,11 +479,15 @@ class Copilot:
     def _active_task(self) -> asyncio.Task[None] | None:
         return self._active.task if self._active else None
 
-    def _spawn(self, coro: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
+    def _spawn(self, coro: Coroutine[Any, Any, T]) -> asyncio.Task[T]:
         task = asyncio.create_task(coro)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
         return task
+
+
+def _elapsed_ms(now: float, since: float | None) -> int | None:
+    return None if since is None else max(0, round((now - since) * 1000))
 
 
 def _line(segment: TranscriptSegment) -> Line:

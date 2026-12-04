@@ -18,6 +18,10 @@ class AIAnswer(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __table_args__ = (
         CheckConstraint("first_token_ms IS NULL OR first_token_ms >= 0", name="first_token_ms_nn"),
         CheckConstraint("total_ms IS NULL OR total_ms >= 0", name="total_ms_nn"),
+        CheckConstraint(
+            "speech_to_first_token_ms IS NULL OR speech_to_first_token_ms >= 0",
+            name="speech_to_first_token_ms_nn",
+        ),
         # Duplicate suppression looks up recent answers by normalized question hash.
         Index("ix_ai_answers_meeting_id_question_hash", "meeting_id", "question_hash"),
         Index("ix_ai_answers_meeting_id_created_at", "meeting_id", "created_at"),
@@ -51,6 +55,10 @@ class AIAnswer(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     llm_model: Mapped[str | None] = mapped_column(String(128))
     first_token_ms: Mapped[int | None] = mapped_column(Integer)
     total_ms: Mapped[int | None] = mapped_column(Integer)
+    # What the candidate feels: from the interviewer going quiet (end of the question's last
+    # utterance) to the first visible word, across VAD, STT, detection, retrieval and the LLM.
+    # first_token_ms only covers the generation step. NULL for answers with no speech trigger.
+    speech_to_first_token_ms: Mapped[int | None] = mapped_column(Integer)
     error_message: Mapped[str | None] = mapped_column(Text)
     completed_at: Mapped[datetime | None] = mapped_column()
 

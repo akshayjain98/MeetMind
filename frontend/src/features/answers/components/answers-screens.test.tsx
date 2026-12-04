@@ -52,4 +52,19 @@ describe("MeetingReviewScreen", () => {
     expect(screen.getByRole("region", { name: "Questions and answers" })).toHaveTextContent("With Kafka.");
     expect(screen.getByRole("log", { name: "Live transcript" })).toHaveTextContent("How did you build the ledger?");
   });
+
+  it("shows how quickly answers started", async () => {
+    const { api } = makeRig();
+    vi.mocked(api.get).mockResolvedValue({ ...MEETING, title: "Acme round 1" });
+    vi.mocked(api.answers).mockResolvedValue([
+      answer({ id: "a1", status: "completed", answer_text: "One.", speech_to_first_token_ms: 2_400, first_token_ms: 600 }),
+      answer({ id: "a2", status: "completed", answer_text: "Two.", speech_to_first_token_ms: 1_800 }),
+      answer({ id: "a3", status: "completed", answer_text: "Three.", speech_to_first_token_ms: 3_100 }),
+      answer({ id: "a4", status: "completed", answer_text: "Untimed." }), // no timing: excluded
+    ]);
+    render(<MeetingReviewScreen meetingId="m1" api={api} />);
+    expect(await screen.findByText(/typically started 2\.4 s after a question/)).toBeInTheDocument();
+    expect(screen.getByText("Started 1.8 s after the question ended")).toBeInTheDocument();
+    expect(screen.getAllByText(/^Started .* after the question ended$/)).toHaveLength(3);
+  });
 });

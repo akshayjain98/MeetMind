@@ -119,6 +119,47 @@ async def test_speech_becomes_persisted_final_segments(
     assert list(hints.vocabulary) == ["Ledger", "Kafka", "FastAPI", "Python"]
 
 
+async def test_listener_gets_the_time_speech_ended(
+    engine: AsyncEngine, factory: async_sessionmaker[AsyncSession]
+) -> None:
+    meeting_id = await make_meeting(engine)
+    now = [100.0]
+
+    class Listener:
+        def __init__(self) -> None:
+            self.finals: list[tuple[str, float | None]] = []
+
+        async def on_speech(self, source: AudioSource, speaking: bool) -> None:
+            return None
+
+        async def on_final(
+            self, segment: TranscriptSegment, *, speech_ended_at: float | None = None
+        ) -> None:
+            self.finals.append((segment.text, speech_ended_at))
+
+    class Slow(FakeTranscriber):
+        async def transcribe(self, pcm: bytes, hints: TranscriptionHints) -> Transcript:
+            now[0] += 1.2  # transcription takes time after the speech ended
+            return Transcript("How did you design it?", None)
+
+    listener = Listener()
+    consumer = TranscriptionConsumer(
+        meeting_id,
+        Emitted(),
+        Slow(),
+        factory,
+        partials=False,
+        listener=listener,
+        clock=lambda: now[0],
+    )
+    await consumer.on_start(meeting_id, [AudioSource.TAB])
+    tab = FrameFeed(AudioSource.TAB)
+    await feed(consumer, tab.frames(SPEECH, 10) + tab.frames(SILENCE, 10))
+    await consumer.on_stop(ended=True)
+    # Stamped when the VAD ended the utterance, before transcription ran.
+    assert listener.finals == [("How did you design it?", 100.0)]
+
+
 async def test_partials_then_final(
     engine: AsyncEngine, factory: async_sessionmaker[AsyncSession]
 ) -> None:

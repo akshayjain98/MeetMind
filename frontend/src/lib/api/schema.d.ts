@@ -431,6 +431,8 @@ export interface components {
             parent_answer_id: string | null;
             /** Question Text */
             question_text: string;
+            /** Speech To First Token Ms */
+            speech_to_first_token_ms: number | null;
             status: components["schemas"]["AnswerStatus"];
             /** Total Ms */
             total_ms: number | null;

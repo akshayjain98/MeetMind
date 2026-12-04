@@ -98,6 +98,17 @@
             "title": "Question Text",
             "type": "string"
           },
+          "speech_to_first_token_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Speech To First Token Ms"
+          },
           "status": {
             "$ref": "#/components/schemas/AnswerStatus"
           },
@@ -138,6 +149,7 @@
           "llm_model",
           "first_token_ms",
           "total_ms",
+          "speech_to_first_token_ms",
           "error_message",
           "created_at",
           "completed_at"

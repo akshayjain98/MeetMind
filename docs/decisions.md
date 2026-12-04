@@ -309,6 +309,26 @@ Together they run the whole loop, from browser audio to a streamed grounded answ
 key, while Gemini is covered by fake-client unit tests (retries, thinking fallback, retrying a
 stream only before its first chunk).
 
+### D56. Answer latency is measured from the end of speech, and trimmed on the critical path
+`first_token_ms` only covers generation. What the candidate feels starts earlier: the VAD's
+silence wait, transcription, detection and retrieval all come first. The transcription consumer
+stamps each utterance when the VAD ends it and passes that time to the copilot, which stores
+`speech_to_first_token_ms` on the answer (the meeting review shows it and the median). Logs carry
+`detect_ms` and the time from speech end to detection.
+
+Two cuts on that path:
+- **Retrieval overlaps detection.** Evidence is fetched for the raw turn while detection runs and
+  reused for the answer, unless detection marks a follow-up whose standalone rewrite differs
+  noticeably (similarity < 0.6). Then the rewrite is searched again: "why that one?" has nothing
+  to search on. Backchannels skip the prefetch, and a prefetch that's not needed gets cancelled.
+- **One warm Gemini connection pool.** Each provider had its own `genai.Client`, and httpx drops
+  idle connections after 5 s, so answer and query-embedding calls after a pause paid a fresh TLS
+  handshake. All providers now share one client with a 120 s keep-alive (transcription traffic
+  keeps it warm), and the copilot warms the LLM connection when a meeting starts.
+
+A partial transcription still in flight when its utterance ends is cancelled: its text would be
+dropped anyway.
+
 ### Known gaps (deliberately deferred)
 - No login rate limiting / lockout. Low risk on loopback; revisit if exposure changes.
 - No OCR: scanned PDFs fail with "No text could be extracted".

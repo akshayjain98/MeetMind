@@ -22,6 +22,7 @@ class GeminiLLM:
     JSON_TIMEOUT_S = 10.0
     FIRST_TOKEN_TIMEOUT_S = 20.0
     MAX_ATTEMPTS = 3
+    WARM_UP_TIMEOUT_S = 5.0
 
     def __init__(
         self, *, api_key: str | None, model: str, client: genai.Client | None = None
@@ -33,6 +34,19 @@ class GeminiLLM:
     @property
     def model_id(self) -> str:
         return f"gemini:{self._model}"
+
+    async def warm_up(self) -> None:
+        """Do the TLS handshake before the first question, not on the answer's critical path.
+
+        A cheap metadata request on the (shared) client leaves a pooled connection open.
+        """
+        if self._client is None:
+            return
+        try:
+            async with asyncio.timeout(self.WARM_UP_TIMEOUT_S):
+                await self._client.aio.models.get(model=self._model)
+        except Exception as exc:  # best effort: the real request will retry and report
+            logger.info("llm_warm_up_failed", error=type(exc).__name__)
 
     def _require_client(self) -> genai.Client:
         if self._client is None:

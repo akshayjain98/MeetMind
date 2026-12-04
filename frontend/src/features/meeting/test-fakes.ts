@@ -152,6 +152,7 @@ export const answer = (o: Partial<AnswerRead> = {}): AnswerRead => ({
   llm_model: "fake:v1",
   first_token_ms: null,
   total_ms: null,
+  speech_to_first_token_ms: null,
   error_message: null,
   created_at: "2026-01-01T00:00:00Z",
   completed_at: null,

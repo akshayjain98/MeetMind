@@ -1,6 +1,7 @@
 """Copilot orchestration against the real database (fake LLM, stub retrieval)."""
 
 import asyncio
+import time
 import uuid
 from collections.abc import AsyncIterator, Callable
 from typing import Any
@@ -12,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from app.copilot.answerer import AnswerGenerator
 from app.copilot.copilot import Copilot
 from app.copilot.detector import QuestionDetector
+from app.copilot.prompts import Detection
 from app.models import (
     AIAnswer,
     AnswerStatus,
@@ -23,7 +25,7 @@ from app.models import (
     UserProfile,
 )
 from app.providers.llm import LLMError
-from app.providers.llm.fake import FakeLLM
+from app.providers.llm.fake import FakeLLM, T
 from app.rag.retriever import RetrievedChunk
 from app.realtime.protocol import AnswerCancelMessage
 
@@ -43,6 +45,32 @@ class FailOnceLLM(FakeLLM):
             raise LLMError("Provider unavailable (HTTP 503).")
         async for chunk in super().stream_text(system=system, prompt=prompt):
             yield chunk
+
+
+class RewritingLLM(FakeLLM):
+    """Detection resolves "Why that one?" into a standalone follow-up, as the real model does."""
+
+    REWRITE = "Why did you choose Postgres for the ledger?"
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.warm_ups = 0
+
+    async def warm_up(self) -> None:
+        self.warm_ups += 1
+
+    async def generate_json(self, *, system: str, prompt: str, schema: type[T]) -> T:
+        if "<turn>Why that one?</turn>" in prompt:
+            self.json_calls.append(prompt)
+            return schema.model_validate(
+                Detection(
+                    is_question=True,
+                    category="project",
+                    standalone_question=self.REWRITE,
+                    is_follow_up=True,
+                ).model_dump()
+            )
+        return await super().generate_json(system=system, prompt=prompt, schema=schema)
 
 
 class Emitted:
@@ -72,8 +100,10 @@ class Rig:
         self.llm = llm
         self.emitted = Emitted()
         self.sequence = 0
+        self.queries: list[str] = []
 
         async def retrieve(project_id: uuid.UUID, query: str) -> list[RetrievedChunk]:
+            self.queries.append(query)
             return []
 
         self.copilot = Copilot(
@@ -87,7 +117,11 @@ class Rig:
         )
 
     async def say(
-        self, text: str, role: SpeakerRole = SpeakerRole.INTERVIEWER
+        self,
+        text: str,
+        role: SpeakerRole = SpeakerRole.INTERVIEWER,
+        *,
+        speech_ended_at: float | None = None,
     ) -> TranscriptSegment:
         async with self.factory() as db:
             segment = TranscriptSegment(
@@ -104,7 +138,7 @@ class Rig:
             self.sequence += 1
             db.add(segment)
             await db.commit()
-        await self.copilot.on_final(segment)
+        await self.copilot.on_final(segment, speech_ended_at=speech_ended_at)
         return segment
 
     async def answers(self) -> list[AIAnswer]:
@@ -152,6 +186,46 @@ async def test_question_gets_a_streamed_persisted_answer(rig: Rig) -> None:
     assert answer.llm_model == "fake:v1"
     assert answer.first_token_ms is not None and answer.total_ms is not None
     assert answer.completed_at is not None
+    assert answer.speech_to_first_token_ms is None  # no speech timing given
+
+
+async def test_latency_is_measured_from_the_end_of_speech(rig: Rig) -> None:
+    # The interviewer went quiet 0.5 s ago (VAD silence + transcription time).
+    await rig.say("How did you build the ledger?", speech_ended_at=time.monotonic() - 0.5)
+    await wait_for(lambda: bool(rig.emitted.of("answer_completed")))
+
+    [answer] = await rig.answers()
+    assert answer.speech_to_first_token_ms is not None
+    assert 500 <= answer.speech_to_first_token_ms < 5_000
+    assert answer.first_token_ms is not None
+    assert answer.speech_to_first_token_ms > answer.first_token_ms  # covers more than generation
+    completed = rig.emitted.of("answer_completed")[0]["answer"]
+    assert completed["speech_to_first_token_ms"] == answer.speech_to_first_token_ms
+
+
+async def test_meeting_start_warms_up_the_model(engine: AsyncEngine, clean_db: None) -> None:
+    llm = RewritingLLM()
+    await make_rig(engine, llm)
+    await wait_for(lambda: llm.warm_ups == 1)
+
+
+async def test_evidence_is_retrieved_once_during_detection(rig: Rig) -> None:
+    await rig.say("How did you build the ledger?")
+    await wait_for(lambda: bool(rig.emitted.of("answer_completed")))
+    # Fetched for the raw turn while detection ran, then reused for the answer.
+    assert rig.queries == ["How did you build the ledger?"]
+
+
+async def test_rewritten_follow_up_is_retrieved_again(engine: AsyncEngine, clean_db: None) -> None:
+    rig = await make_rig(engine, RewritingLLM())
+    await rig.say("Why that one?")
+    await wait_for(lambda: bool(rig.emitted.of("answer_completed")))
+    # The raw turn has nothing to search on: the answer's evidence comes from the rewrite. (The
+    # raw-turn prefetch may or may not have started before detection returned; it's discarded.)
+    assert rig.queries[-1] == RewritingLLM.REWRITE
+    assert set(rig.queries) <= {"Why that one?", RewritingLLM.REWRITE}
+    [answer] = await rig.answers()
+    assert answer.question_text == RewritingLLM.REWRITE
 
 
 async def test_statements_and_backchannels_are_ignored(rig: Rig) -> None:
