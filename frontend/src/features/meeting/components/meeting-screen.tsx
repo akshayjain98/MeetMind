@@ -1,6 +1,8 @@
 "use client";
 
-import { CircleStopIcon } from "lucide-react";
+import { CircleStopIcon, PictureInPicture2Icon } from "lucide-react";
+import { useEffect } from "react";
+import { createPortal } from "react-dom";
 
 import Link from "next/link";
 
@@ -10,10 +12,12 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 
 import { useMeetingHotkeys } from "../hotkeys";
+import { useMiniWindow } from "../pip";
 import { useLiveMeeting } from "../store";
 import { AnswersPanel } from "./answers-panel";
 import { Elapsed } from "./elapsed";
 import { MeetingSetup } from "./meeting-setup";
+import { MiniAnswerView } from "./mini-answer-view";
 import { SourceCard } from "./source-card";
 import { TranscriptPanel } from "./transcript-panel";
 
@@ -26,23 +30,38 @@ export function MeetingScreen() {
   const answerNow = useLiveMeeting((s) => s.answerNow);
   const redoAnswer = useLiveMeeting((s) => s.redoAnswer);
   const { phase } = snapshot;
-  const inMeeting = phase === "live" || phase === "reconnecting" || phase === "stopping";
+  const inMeeting =
+    phase === "live" || phase === "reconnecting" || phase === "stopping";
+
+  const mini = useMiniWindow();
+  const { close: closeMini } = mini;
+  // The mini window belongs to the meeting: it goes when the meeting does.
+  useEffect(() => {
+    if (!inMeeting) closeMini();
+  }, [inMeeting, closeMini]);
 
   const latest = snapshot.answers.items.at(-1);
-  useMeetingHotkeys(phase === "live", {
-    answerNow,
-    stop: () => {
-      if (latest?.status === "streaming") cancelAnswer(latest.id);
+  useMeetingHotkeys(
+    phase === "live",
+    {
+      answerNow,
+      stop: () => {
+        if (latest?.status === "streaming") cancelAnswer(latest.id);
+      },
+      redo: (length) => {
+        if (latest) redoAnswer(latest.id, length);
+      },
     },
-    redo: (length) => {
-      if (latest) redoAnswer(latest.id, length);
-    },
-  });
+    mini.window,
+  );
 
   if (!inMeeting) {
     return (
       <div className="grid gap-6">
-        <PageHeader title="Live meeting" description="Listen to the interview and get answer suggestions." />
+        <PageHeader
+          title="Live meeting"
+          description="Listen to the interview and get answer suggestions."
+        />
         {phase === "failed" && snapshot.error && (
           <Alert variant="destructive">
             <AlertTitle>Couldn&apos;t start or continue the meeting</AlertTitle>
@@ -55,14 +74,20 @@ export function MeetingScreen() {
             <AlertDescription>
               {snapshot.meeting?.title ?? "Your meeting"} has been saved.{" "}
               {snapshot.meeting && (
-                <Link className="underline" href={`/answers/${snapshot.meeting.id}`}>
+                <Link
+                  className="underline"
+                  href={`/answers/${snapshot.meeting.id}`}
+                >
                   Review its answers
                 </Link>
               )}
             </AlertDescription>
           </Alert>
         )}
-        <MeetingSetup starting={phase === "starting"} onStart={(o) => void start(o)} />
+        <MeetingSetup
+          starting={phase === "starting"}
+          onStart={(o) => void start(o)}
+        />
       </div>
     );
   }
@@ -74,14 +99,20 @@ export function MeetingScreen() {
           <h1 className="truncate text-xl font-semibold tracking-tight">
             {snapshot.meeting?.title ?? "Live meeting"}
           </h1>
-          <p className="text-muted-foreground text-sm">{snapshot.projectName}</p>
+          <p className="text-muted-foreground text-sm">
+            {snapshot.projectName}
+          </p>
         </div>
         <div className="ml-auto flex items-center gap-3">
           {phase === "reconnecting" ? (
             <Badge variant="outline">Reconnecting…</Badge>
           ) : (
             <Badge variant="destructive" className="gap-1.5">
-              <span className="size-2 animate-pulse rounded-full bg-current" aria-hidden /> Live
+              <span
+                className="size-2 animate-pulse rounded-full bg-current"
+                aria-hidden
+              />{" "}
+              Live
             </Badge>
           )}
           {snapshot.startedAt && (
@@ -89,8 +120,23 @@ export function MeetingScreen() {
               <Elapsed since={snapshot.startedAt} />
             </span>
           )}
-          <Button variant="destructive" disabled={phase === "stopping"} onClick={() => void stop()}>
-            <CircleStopIcon aria-hidden /> {phase === "stopping" ? "Ending…" : "End meeting"}
+          {mini.supported && (
+            <Button
+              variant="outline"
+              onClick={() => (mini.window ? mini.close() : void mini.open())}
+              title="A small window that stays on top of your video call"
+            >
+              <PictureInPicture2Icon aria-hidden />{" "}
+              {mini.window ? "Close mini window" : "Pop out answers"}
+            </Button>
+          )}
+          <Button
+            variant="destructive"
+            disabled={phase === "stopping"}
+            onClick={() => void stop()}
+          >
+            <CircleStopIcon aria-hidden />{" "}
+            {phase === "stopping" ? "Ending…" : "End meeting"}
           </Button>
         </div>
       </div>
@@ -106,6 +152,18 @@ export function MeetingScreen() {
         </Alert>
       )}
 
+      {mini.window &&
+        createPortal(
+          <MiniAnswerView
+            answers={snapshot.answers}
+            reconnecting={phase === "reconnecting"}
+            onAnswerNow={answerNow}
+            onCancel={cancelAnswer}
+            onRedo={redoAnswer}
+          />,
+          mini.window.document.body,
+        )}
+
       {/* Answers get the most space; the transcript and sources sit alongside. */}
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
         <AnswersPanel
@@ -117,7 +175,11 @@ export function MeetingScreen() {
 
         <div className="grid content-start gap-4">
           <div className="grid gap-3">
-            <SourceCard source="tab" view={snapshot.sources.tab} onRestart={() => void restartSource("tab")} />
+            <SourceCard
+              source="tab"
+              view={snapshot.sources.tab}
+              onRestart={() => void restartSource("tab")}
+            />
             <SourceCard
               source="microphone"
               view={snapshot.sources.microphone}

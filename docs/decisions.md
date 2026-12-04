@@ -375,3 +375,14 @@ out of a poor match. Edited answers are never overwritten.
 **Trade-off:** a high threshold misses paraphrases (they're just generated as before), while a low
 one serves an answer to a neighbouring question. Every lookup logs its best score
 (`prepared_lookup`) so the threshold can be tuned with real interviews.
+
+### D59. The mini window is a Document Picture-in-Picture portal, not a second page
+"Pop out answers" opens an always-on-top window (Chrome/Edge Document Picture-in-Picture), so the
+answer stays readable above the video call. React renders into it with `createPortal` from the
+meeting screen, so it shares the live store: no second socket, no syncing between windows. The
+page's stylesheets, theme and font classes are copied in when it opens, and theme changes follow
+it. Hotkeys listen on both windows, so they work in whichever one has focus. The "typing in a
+field" check avoids `instanceof HTMLElement`, which fails across windows. The window closes when
+the meeting ends. Browsers without the API don't show the button.
+**Trade-off:** Chromium only. Firefox and Safari don't support Document PiP yet, but live tab-audio
+capture already requires Chrome or Edge.

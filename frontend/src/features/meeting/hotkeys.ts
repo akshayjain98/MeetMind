@@ -32,12 +32,21 @@ export function hotkeyAction(event: KeyboardEvent, actions: MeetingHotkeyActions
 }
 
 function isTyping(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  return target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
+  // Not `instanceof HTMLElement`: elements in the mini window belong to another window's realm.
+  const el = target as Partial<HTMLElement> | null;
+  if (!el || typeof el.tagName !== "string") return false;
+  return Boolean(el.isContentEditable) || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName);
 }
 
-/** Live-meeting keyboard shortcuts, active while `enabled`. */
-export function useMeetingHotkeys(enabled: boolean, actions: MeetingHotkeyActions): void {
+/**
+ * Live-meeting keyboard shortcuts, active while `enabled`, in the page and in the mini window
+ * (`extraWindow`) when it's open: whichever has focus.
+ */
+export function useMeetingHotkeys(
+  enabled: boolean,
+  actions: MeetingHotkeyActions,
+  extraWindow: Window | null = null,
+): void {
   // Read the latest actions at key time, without re-subscribing on every render.
   const latest = useRef(actions);
   useEffect(() => {
@@ -52,7 +61,10 @@ export function useMeetingHotkeys(enabled: boolean, actions: MeetingHotkeyAction
       event.preventDefault();
       action();
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [enabled]);
+    const targets = extraWindow ? [window, extraWindow] : [window];
+    for (const target of targets) target.addEventListener("keydown", onKeyDown);
+    return () => {
+      for (const target of targets) target.removeEventListener("keydown", onKeyDown);
+    };
+  }, [enabled, extraWindow]);
 }

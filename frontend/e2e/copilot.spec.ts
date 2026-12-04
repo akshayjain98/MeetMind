@@ -44,8 +44,28 @@ test("interviewer question → streamed grounded answer → reviewed afterwards"
     await expect(page.getByRole("article", { name: `Answer to: ${QUESTION}` })).toHaveCount(1);
   });
 
+  await test.step("the answer pops out into an always-on-top mini window", async () => {
+    await page.getByRole("button", { name: "Pop out answers" }).click();
+    await expect(page.getByRole("button", { name: "Close mini window" })).toBeVisible();
+    // The mini window isn't a Playwright page: read it through the opener.
+    const mini = () =>
+      page.evaluate(() => {
+        const doc = window.documentPictureInPicture?.window?.document;
+        const card = doc?.querySelector("article");
+        return {
+          open: Boolean(doc),
+          question: card?.getAttribute("aria-label") ?? null,
+          // Styles were copied: the card is laid out as a grid, not default block layout.
+          display: card ? doc!.defaultView!.getComputedStyle(card).display : null,
+        };
+      });
+    await expect.poll(mini).toEqual({ open: true, question: `Answer to: ${QUESTION}`, display: "grid" });
+  });
+
   await test.step("end and review", async () => {
     await page.getByRole("button", { name: "End meeting" }).click();
+    // The mini window goes with the meeting.
+    await expect.poll(() => page.evaluate(() => window.documentPictureInPicture?.window ?? null)).toBeNull();
     await page.getByRole("link", { name: "Review its answers" }).click();
     await expect(page.getByRole("heading", { name: "Copilot round", level: 1 })).toBeVisible();
     const qa = page.getByRole("region", { name: "Questions and answers" });
