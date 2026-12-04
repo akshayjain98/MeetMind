@@ -11,6 +11,11 @@ tracking, which is about the interviewer's questions.
 
 When the question matches one the user prepared before the interview, that answer is served
 straight away instead of being generated.
+
+Speculation: a turn that reads like a question starts its answer while detection is still
+deciding. The text is buffered, not shown. If detection confirms the same question with the same
+outline, the buffer is shown and the stream continues, which saves the detection round trip.
+Otherwise it's discarded and the normal path runs.
 """
 
 import asyncio
@@ -25,11 +30,17 @@ from typing import Any, TypeVar
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.copilot.answerer import AnswerGenerator
+from app.copilot.answerer import AnswerGenerator, AnswerResult, OnDelta
 from app.copilot.context import CopilotContext, build_context
 from app.copilot.detector import QuestionDetector, should_answer
-from app.copilot.prompts import DEFAULT_LENGTH, Line, step_length
-from app.copilot.text import is_backchannel, looks_like_question, question_hash, similarity
+from app.copilot.prompts import DEFAULT_LENGTH, FORMATS, Line, step_length
+from app.copilot.text import (
+    guess_category,
+    is_backchannel,
+    looks_like_question,
+    question_hash,
+    similarity,
+)
 from app.core.logging import get_logger
 from app.models import (
     AIAnswer,
@@ -95,6 +106,41 @@ class _Asked:
     category: str | None = None
 
 
+class _Speculation:
+    """An answer being written before detection has confirmed it's wanted.
+
+    Deltas are buffered until ``attach`` hands them, and every later one, to the real answer.
+    """
+
+    def __init__(self, turn: str, category: str | None) -> None:
+        self.turn = turn
+        self.category = category
+        self.task: asyncio.Task[AnswerResult | None] | None = None
+        self._parts: list[str] = []
+        self._sink: OnDelta | None = None
+
+    async def on_delta(self, text: str) -> None:
+        if self._sink is None:
+            self._parts.append(text)
+        else:
+            await self._sink(text)
+
+    async def attach(self, sink: OnDelta) -> None:
+        while self._parts:
+            await sink(self._parts.pop(0))
+        # No await between the emptiness check and this: no delta can slip in between.
+        self._sink = sink
+
+    def cancel(self) -> None:
+        if self.task is not None:
+            self.task.cancel()
+
+
+def _outline(category: str | None) -> str | None:
+    """Categories that share an answer shape are interchangeable for speculation."""
+    return category if category in FORMATS else None
+
+
 @dataclass
 class _Active:
     answer_id: uuid.UUID
@@ -125,6 +171,7 @@ class Copilot:
         turn_gap_ms: int = 1_500,
         clock: Callable[[], float] = time.monotonic,
         match_prepared: MatchPrepared | None = None,
+        speculate: bool = True,
     ) -> None:
         self._meeting_id = meeting_id
         self._emit = emit
@@ -135,6 +182,7 @@ class Copilot:
         self._turn_gap_s = turn_gap_ms / 1000
         self._clock = clock
         self._match_prepared = match_prepared
+        self._speculate = speculate
         self._context: CopilotContext | None = None
         self._history: list[Line] = []
         self._pending: list[TranscriptSegment] = []
@@ -414,6 +462,15 @@ class Copilot:
             )
             # Same for the prepared-answer lookup (it shares the turn's embedding request).
             prepared = None if backchannel else self._spawn(self._lookup_prepared(turn))
+            speculation = (
+                self._start_speculation(turn, history, prefetch, prepared)
+                if prefetch is not None
+                and self._speculate
+                and looks_like_question(turn)
+                and self._find_duplicate(turn) is None
+                else None
+            )
+            adopted = False
             try:
                 detect_started = self._clock()
                 detection = await self._detector.detect(self._context, history, turn)
@@ -432,25 +489,38 @@ class Copilot:
                 if not force and not should_answer(detection):
                     return
                 hit = await self._reuse_prepared(prepared, turn, question, is_follow_up)
+                adopted = (
+                    speculation is not None
+                    and hit is None
+                    and similarity(turn, question) >= self.PREFETCH_REUSE_SIMILARITY
+                    and _outline(speculation.category) == _outline(current.category)
+                )
                 chunks = (
                     None
-                    if hit is not None
+                    if hit is not None or adopted
                     else await self._reuse_prefetch(prefetch, turn, question, is_follow_up)
                 )
             finally:
+                if speculation is not None and not adopted:
+                    speculation.cancel()
                 for task in (prefetch, prepared):
-                    if task is not None and not task.done():
+                    # An adopted speculation may still be waiting on the evidence.
+                    if task is not None and not task.done() and not (adopted and task is prefetch):
                         task.cancel()
             self._log.info(
                 "question_detected",
                 detect_ms=detect_ms,
                 prepared=hit is not None,
+                speculated=speculation is not None,
+                speculation_used=adopted,
                 prefetch_reused=chunks is not None,
                 since_speech_end_ms=_elapsed_ms(self._clock(), speech_ended_at),
             )
 
             duplicate = None if force else self._find_duplicate(question)
             if duplicate is not None:
+                if speculation is not None:
+                    speculation.cancel()
                 current.answer_id = duplicate
                 self._log.info("question_duplicate", answer_id=str(duplicate))
                 await self._emit(
@@ -481,7 +551,36 @@ class Copilot:
                 chunks=chunks,
                 speech_ended_at=speech_ended_at,
                 category=current.category,
+                speculation=speculation if adopted else None,
             )
+
+    def _start_speculation(
+        self,
+        turn: str,
+        history: list[Line],
+        prefetch: "asyncio.Task[list[RetrievedChunk]]",
+        prepared: "asyncio.Task[PreparedHit | None] | None",
+    ) -> _Speculation:
+        assert self._context is not None
+        context = self._context
+        speculation = _Speculation(turn, guess_category(turn))
+
+        async def run() -> AnswerResult | None:
+            # Shielded: if this is discarded, the normal path may still want these results.
+            if prepared is not None and await asyncio.shield(prepared) is not None:
+                return None  # a prepared answer will be served: nothing to write
+            chunks = await asyncio.shield(prefetch)
+            return await self._generator.generate(
+                context,
+                [*history, Line("Interviewer", turn)],
+                turn,
+                speculation.on_delta,
+                chunks=chunks,
+                category=speculation.category,
+            )
+
+        speculation.task = self._spawn(run())
+        return speculation
 
     async def _lookup_prepared(self, text: str) -> PreparedHit | None:
         if self._match_prepared is None or self._context is None:
@@ -594,6 +693,7 @@ class Copilot:
         speech_ended_at: float | None = None,
         length: str | None = None,
         category: str | None = None,
+        speculation: _Speculation | None = None,
     ) -> uuid.UUID:
         await self._cancel_active()
         async with self._session_factory() as db:
@@ -618,7 +718,14 @@ class Copilot:
         await self._emit({"type": "answer_started", "answer": answer_payload(answer)})
         task = self._spawn(
             self._run_answer(
-                answer.id, question, history, chunks, speech_ended_at, length, category=category
+                answer.id,
+                question,
+                history,
+                chunks,
+                speech_ended_at,
+                length,
+                category=category,
+                speculation=speculation,
             )
         )
         self._active = _Active(answer.id, task)
@@ -635,6 +742,7 @@ class Copilot:
         *,
         lookup: bool = False,
         category: str | None = None,
+        speculation: _Speculation | None = None,
     ) -> None:
         assert self._context is not None
         parts: list[str] = []
@@ -648,17 +756,27 @@ class Copilot:
             await self._emit({"type": "answer_delta", "answer_id": str(answer_id), "text": text})
 
         try:
-            result = await self._generator.generate(
-                self._context,
-                history,
-                question,
-                on_delta,
-                chunks=chunks,
-                length=length,
-                lookup=lookup,
-                category=category,
-            )
+            if speculation is not None and speculation.task is not None:
+                # Already being written: show what's buffered, then keep streaming.
+                await speculation.attach(on_delta)
+                speculated = await speculation.task
+                if speculated is None:
+                    raise LLMError("The early answer was dropped.")
+                result = speculated
+            else:
+                result = await self._generator.generate(
+                    self._context,
+                    history,
+                    question,
+                    on_delta,
+                    chunks=chunks,
+                    length=length,
+                    lookup=lookup,
+                    category=category,
+                )
         except asyncio.CancelledError:
+            if speculation is not None:
+                speculation.cancel()
             await self._finish_shielded(
                 answer_id,
                 AnswerStatus.CANCELLED,

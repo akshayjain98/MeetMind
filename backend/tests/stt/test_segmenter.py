@@ -1,6 +1,7 @@
 from app.models import AudioSource
 from app.stt.segmenter import (
     InterimReady,
+    PauseDetected,
     SegmenterConfig,
     SpeechStarted,
     UtteranceEnded,
@@ -104,3 +105,46 @@ def test_floor_falls_back_quickly_after_noise_stops() -> None:
     run(seg, feed.frames(noise(0.05), 150))
     run(seg, feed.frames(SILENCE, 1))
     assert seg.threshold_dbfs == -50  # back to the minimum threshold at once
+
+
+def test_a_pause_carries_exactly_the_audio_the_utterance_ends_with() -> None:
+    feed, seg = FrameFeed(), UtteranceSegmenter(AudioSource.TAB)
+    events = run(seg, feed.frames(SILENCE, 10) + feed.frames(SPEECH, 15) + feed.frames(SILENCE, 10))
+    pauses = [e for e in events if isinstance(e, PauseDetected)]
+    [ended] = [e for e in events if isinstance(e, UtteranceEnded)]
+    assert len(pauses) == 1
+    # Reported after 300 ms of silence, 400 ms before the utterance ends: same audio.
+    assert (pauses[0].utterance_id, pauses[0].pcm, pauses[0].start_ms, pauses[0].end_ms) == (
+        ended.utterance_id,
+        ended.pcm,
+        ended.start_ms,
+        ended.end_ms,
+    )
+    assert events.index(pauses[0]) < events.index(ended)
+
+
+def test_speaking_again_after_a_pause_changes_the_audio() -> None:
+    feed, seg = FrameFeed(), UtteranceSegmenter(AudioSource.TAB)
+    frames = (
+        feed.frames(SPEECH, 10)
+        + feed.frames(SILENCE, 4)  # a pause, but not the end
+        + feed.frames(SPEECH, 10)
+        + feed.frames(SILENCE, 10)
+    )
+    events = run(seg, frames)
+    pauses = [e for e in events if isinstance(e, PauseDetected)]
+    [ended] = [e for e in events if isinstance(e, UtteranceEnded)]
+    assert len(pauses) == 2  # one per silence run
+    assert pauses[0].pcm != ended.pcm
+    assert pauses[1].pcm == ended.pcm
+
+
+def test_no_pause_for_blips_or_when_disabled() -> None:
+    feed = FrameFeed()
+    blip = run(
+        UtteranceSegmenter(AudioSource.TAB), feed.frames(SPEECH, 2) + feed.frames(SILENCE, 10)
+    )
+    assert not any(isinstance(e, PauseDetected) for e in blip)
+    off = UtteranceSegmenter(AudioSource.TAB, SegmenterConfig(pause_ms=0))
+    events = run(off, feed.frames(SPEECH, 10) + feed.frames(SILENCE, 10))
+    assert not any(isinstance(e, PauseDetected) for e in events)

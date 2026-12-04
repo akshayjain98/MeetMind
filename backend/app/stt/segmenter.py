@@ -11,6 +11,9 @@ Energy-based VAD with an adaptive noise floor:
   `max_utterance_ms` so long monologues still produce timely finals.
 * While an utterance is in progress, an interim checkpoint is emitted every
   `interim_interval_ms` (used for partial transcripts).
+* Once the speaker has been quiet for `pause_ms` (shorter than `silence_ms`), a pause is reported
+  with the audio the utterance will end with if they stay quiet, byte for byte. Transcription can
+  start there instead of waiting out the full silence.
 * Blips shorter than `min_speech_ms` of actual speech are discarded.
 
 Pure and synchronous; timestamps come from the frames (the client's shared capture clock).
@@ -32,6 +35,8 @@ class SegmenterConfig:
     preroll_ms: int = 300
     trailing_keep_ms: int = 200
     interim_interval_ms: int = 2_000
+    # 0 disables pause events. Must be below silence_ms to be any earlier than the end.
+    pause_ms: int = 300
     margin_db: float = 10.0
     min_threshold_dbfs: float = -50.0
     noise_floor_init_dbfs: float = -60.0
@@ -61,7 +66,18 @@ class UtteranceEnded:
     discarded: bool  # too little speech to bother transcribing
 
 
-SegmentEvent = SpeechStarted | InterimReady | UtteranceEnded
+@dataclass(frozen=True)
+class PauseDetected:
+    """The speaker went quiet. ``pcm`` is exactly what UtteranceEnded will carry if they stay
+    quiet until the utterance ends."""
+
+    utterance_id: str
+    pcm: bytes
+    start_ms: int
+    end_ms: int
+
+
+SegmentEvent = SpeechStarted | InterimReady | PauseDetected | UtteranceEnded
 
 
 @dataclass
@@ -71,6 +87,7 @@ class _Utterance:
     speech_ms: float = 0.0
     silence_run_ms: float = 0.0
     last_interim_ms: float = 0.0
+    paused: bool = False  # a pause was reported for the current silence run
 
     @property
     def duration_ms(self) -> float:
@@ -122,9 +139,11 @@ class UtteranceSegmenter:
         if is_speech:
             utterance.speech_ms += frame.duration_ms
             utterance.silence_run_ms = 0
+            utterance.paused = False
         else:
             utterance.silence_run_ms += frame.duration_ms
 
+        pause_ms = self.config.pause_ms
         if utterance.silence_run_ms >= self.config.silence_ms:
             events.append(self._finish(trim_silence=True))
         elif utterance.duration_ms >= self.config.max_utterance_ms:
@@ -135,6 +154,15 @@ class UtteranceSegmenter:
             events.append(
                 SpeechStarted(self._current.id, frame.timestamp_ms + int(frame.duration_ms))
             )
+        elif (
+            0 < pause_ms < self.config.silence_ms
+            and utterance.silence_run_ms >= pause_ms
+            and not utterance.paused
+        ):
+            utterance.paused = True
+            if utterance.speech_ms >= self.config.min_speech_ms:  # else it'll be discarded
+                pcm, start, end = _join(self._trimmed(utterance))
+                events.append(PauseDetected(utterance.id, pcm, start, end))
         elif utterance.duration_ms - utterance.last_interim_ms >= self.config.interim_interval_ms:
             utterance.last_interim_ms = utterance.duration_ms
             pcm, start, end = _join(utterance.frames)
@@ -152,16 +180,21 @@ class UtteranceSegmenter:
         utterance = self._current
         assert utterance is not None
         self._current = None
+        pcm, start, end = _join(self._trimmed(utterance) if trim_silence else utterance.frames)
+        return UtteranceEnded(
+            utterance.id, pcm, start, end, discarded=utterance.speech_ms < self.config.min_speech_ms
+        )
+
+    def _trimmed(self, utterance: _Utterance) -> list[AudioFrame]:
+        """The frames without trailing silence beyond ``trailing_keep_ms``. The same frames
+        however long the silence has run, which is what lets a pause's audio match the end's."""
         frames = utterance.frames
-        if trim_silence and utterance.silence_run_ms > self.config.trailing_keep_ms:
+        if utterance.silence_run_ms > self.config.trailing_keep_ms:
             excess = utterance.silence_run_ms - self.config.trailing_keep_ms
             while frames and excess >= frames[-1].duration_ms:
                 excess -= frames[-1].duration_ms
                 frames = frames[:-1]
-        pcm, start, end = _join(frames)
-        return UtteranceEnded(
-            utterance.id, pcm, start, end, discarded=utterance.speech_ms < self.config.min_speech_ms
-        )
+        return frames
 
     def _update_noise(self, level: float, frame_ms: float) -> None:
         if level < self.noise_floor:

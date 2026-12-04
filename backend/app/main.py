@@ -69,7 +69,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     transcriber = build_transcriber(settings, gemini)
     segmenter_config = SegmenterConfig(
-        silence_ms=settings.stt_silence_ms, max_utterance_ms=settings.stt_max_utterance_ms
+        silence_ms=settings.stt_silence_ms,
+        max_utterance_ms=settings.stt_max_utterance_ms,
+        pause_ms=settings.stt_pause_ms,
     )
     app.state.transcriber = transcriber
     # Live audio consumers, created per meeting connection.
@@ -102,6 +104,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             llm_model_id=llm.model_id,
             turn_gap_ms=settings.copilot_turn_gap_ms,
             match_prepared=matcher.match,
+            speculate=settings.copilot_speculate,
         )
         transcription = TranscriptionConsumer(
             meeting_id,

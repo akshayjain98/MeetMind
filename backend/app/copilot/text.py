@@ -69,3 +69,18 @@ def similarity(a: str, b: str) -> float:
     if not sa or not sb:
         return 1.0 if normalize_question(a) == normalize_question(b) else 0.0
     return len(sa & sb) / len(sa | sb)
+
+
+TECHNICAL_CUES = ("design a", "design the", "how would you", "scale", "architect", "trade off")
+BEHAVIORAL_CUES = ("tell me about a time", "a time when", "a time you", "example of a time")
+
+
+def guess_category(text: str) -> str | None:
+    """A cheap guess at detection's category, for the cases that change the answer's outline.
+    None means "no outline", which covers most questions."""
+    lowered = " ".join(words(text))
+    if any(cue in lowered for cue in BEHAVIORAL_CUES):
+        return "behavioral"
+    if any(cue in lowered for cue in TECHNICAL_CUES):
+        return "technical"
+    return None

@@ -182,6 +182,90 @@ async def test_partials_then_final(
     assert emitted.of("transcript_final")[0]["utterance_id"] == "tab-1"
 
 
+class Gated(FakeTranscriber):
+    """Each call waits for the test to release it, so timing is under the test's control."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.release = asyncio.Event()
+        self.pcms: list[bytes] = []
+
+    async def transcribe(self, pcm: bytes, hints: TranscriptionHints) -> Transcript:
+        self.pcms.append(pcm)
+        await self.release.wait()
+        return Transcript(f"utterance of {len(pcm)} bytes", hints.language)
+
+
+async def test_transcription_starts_at_the_pause_and_becomes_the_final(
+    engine: AsyncEngine, factory: async_sessionmaker[AsyncSession]
+) -> None:
+    meeting_id = await make_meeting(engine)
+    emitted = Emitted()
+    stt = Gated()
+    consumer = TranscriptionConsumer(meeting_id, emitted, stt, factory, partials=False)
+    await consumer.on_start(meeting_id, [AudioSource.TAB])
+    tab = FrameFeed(AudioSource.TAB)
+
+    await feed(consumer, tab.frames(SPEECH, 15) + tab.frames(SILENCE, 3))
+    await asyncio.sleep(0.01)
+    assert len(stt.pcms) == 1  # started at the pause, before the utterance ended
+    await feed(consumer, tab.frames(SILENCE, 7))  # ...and it did end, with the same audio
+    stt.release.set()
+    await consumer.on_stop(ended=True)
+
+    assert len(stt.pcms) == 1  # reused: not transcribed twice
+    [final] = emitted.of("transcript_final")
+    assert final["segment"]["text"] == f"utterance of {len(stt.pcms[0])} bytes"
+
+
+async def test_speaking_again_after_a_pause_transcribes_the_whole_utterance(
+    engine: AsyncEngine, factory: async_sessionmaker[AsyncSession]
+) -> None:
+    meeting_id = await make_meeting(engine)
+    emitted = Emitted()
+    stt = Gated()
+    stt.release.set()
+    consumer = TranscriptionConsumer(meeting_id, emitted, stt, factory, partials=False)
+    await consumer.on_start(meeting_id, [AudioSource.TAB])
+    tab = FrameFeed(AudioSource.TAB)
+
+    await feed(consumer, tab.frames(SPEECH, 10) + tab.frames(SILENCE, 4))
+    await feed(consumer, tab.frames(SPEECH, 10) + tab.frames(SILENCE, 10))
+    await consumer.on_stop(ended=True)
+
+    [final] = emitted.of("transcript_final")
+    longest = max(len(p) for p in stt.pcms)
+    assert final["segment"]["text"] == f"utterance of {longest} bytes"
+    assert final["segment"]["end_ms"] - final["segment"]["start_ms"] == longest // 32
+
+
+async def test_a_failed_early_transcription_is_retried_for_the_final(
+    engine: AsyncEngine, factory: async_sessionmaker[AsyncSession]
+) -> None:
+    class FailFirst(FakeTranscriber):
+        def __init__(self) -> None:
+            super().__init__()
+            self.count = 0
+
+        async def transcribe(self, pcm: bytes, hints: TranscriptionHints) -> Transcript:
+            self.count += 1
+            if self.count == 1:
+                raise TranscriptionError("STT unavailable")
+            return Transcript("How did you design the ledger?", hints.language)
+
+    meeting_id = await make_meeting(engine)
+    emitted = Emitted()
+    stt = FailFirst()
+    consumer = TranscriptionConsumer(meeting_id, emitted, stt, factory, partials=False)
+    await consumer.on_start(meeting_id, [AudioSource.TAB])
+    tab = FrameFeed(AudioSource.TAB)
+    await feed(consumer, tab.frames(SPEECH, 15) + tab.frames(SILENCE, 10))
+    await consumer.on_stop(ended=True)
+    assert stt.count == 2
+    assert emitted.of("transcript_final")[0]["segment"]["text"] == "How did you design the ledger?"
+    assert emitted.of("error") == []
+
+
 async def test_empty_or_failed_transcripts_are_discarded(
     engine: AsyncEngine, factory: async_sessionmaker[AsyncSession]
 ) -> None:

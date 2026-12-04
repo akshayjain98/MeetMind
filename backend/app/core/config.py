@@ -60,6 +60,9 @@ class Settings(BaseSettings):
     stt_model: str = "gemini-3.5-flash"
     stt_partials: bool = True  # re-transcribe in-progress speech every ~2 s for live partials
     stt_silence_ms: int = Field(default=700, ge=200, le=3_000)  # pause that ends an utterance
+    # Start transcribing after this much silence; used as the final if the speaker stays quiet.
+    # Saves (stt_silence_ms - stt_pause_ms) per turn. 0 turns it off.
+    stt_pause_ms: int = Field(default=300, ge=0, le=3_000)
     stt_max_utterance_ms: int = Field(default=15_000, ge=3_000, le=60_000)
 
     # --- Answer copilot (LLM) ---
@@ -70,6 +73,9 @@ class Settings(BaseSettings):
     # Wait this long after the interviewer stops for more words, unless the turn already reads
     # like a complete question.
     copilot_turn_gap_ms: int = Field(default=1_500, ge=0, le=10_000)
+    # Start writing the answer while detection is still deciding, for turns that read like a
+    # question; shown only once detection agrees. Costs a discarded generation when it doesn't.
+    copilot_speculate: bool = True
     # How similar (cosine, question embeddings) a live question must be to a prepared one for
     # its answer to be served instead of generating one. Too low serves answers to a different
     # question; logs carry the best score of every lookup ("prepared_lookup") to tune it.

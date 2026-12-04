@@ -5,6 +5,7 @@ import functools
 import time
 import uuid
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 from sqlalchemy import func, select
@@ -15,9 +16,10 @@ from app.core.logging import get_logger
 from app.models import AudioSource, Meeting, Project, SpeakerRole, TranscriptSegment, UserProfile
 from app.realtime.audio import EmitFn
 from app.realtime.protocol import AudioFrame, SourceState
-from app.stt.base import Transcriber, TranscriptionError, TranscriptionHints
+from app.stt.base import Transcriber, Transcript, TranscriptionError, TranscriptionHints
 from app.stt.segmenter import (
     InterimReady,
+    PauseDetected,
     SegmenterConfig,
     SegmentEvent,
     SpeechStarted,
@@ -64,6 +66,15 @@ def segment_payload(segment: TranscriptSegment) -> dict[str, Any]:
     }
 
 
+@dataclass
+class _Early:
+    """A transcription started when the speaker paused, before the utterance was known to end."""
+
+    utterance_id: str
+    pcm: bytes
+    task: "asyncio.Task[Transcript]"
+
+
 class TranscriptionConsumer:
     DRAIN_TIMEOUT_S = 30.0
     ERROR_REPORT_INTERVAL_S = 30.0
@@ -96,6 +107,8 @@ class TranscriptionConsumer:
         self._workers: dict[AudioSource, asyncio.Task[None]] = {}
         self._partial_tasks: dict[AudioSource, asyncio.Task[None]] = {}
         self._finalizing: set[str] = set()  # utterances whose final is queued: drop late partials
+        # Per source, the transcription started at the latest pause (see PauseDetected).
+        self._early: dict[AudioSource, _Early] = {}
         self._last_error_report = -1e9
         self._log = logger.bind(meeting_id=str(meeting_id))
 
@@ -136,6 +149,8 @@ class TranscriptionConsumer:
             for task in pending:
                 task.cancel()
                 self._log.warning("stt_drain_timeout")
+        for source in list(self._early):
+            self._drop_early(source)
 
     async def _handle(self, source: AudioSource, event: SegmentEvent) -> None:
         speaker = SPEAKER[source].value
@@ -150,6 +165,13 @@ class TranscriptionConsumer:
                 }
             )
             await self._notify(lambda listener: listener.on_speech(source, True))
+        elif isinstance(event, PauseDetected):
+            # Start transcribing now: if the speaker stays quiet, this is the final transcript,
+            # ready up to (silence_ms - pause_ms) sooner. Speaking again makes it moot.
+            self._drop_early(source)
+            task = asyncio.create_task(self._transcriber.transcribe(event.pcm, self._hints))
+            task.add_done_callback(_consume_exception)
+            self._early[source] = _Early(event.utterance_id, event.pcm, task)
         elif isinstance(event, InterimReady):
             if self._partials_enabled and source not in self._partial_tasks:
                 self._partial_tasks[source] = asyncio.create_task(self._partial(source, event))
@@ -172,9 +194,28 @@ class TranscriptionConsumer:
             if stale is not None:
                 stale.cancel()
             if event.discarded:
+                self._drop_early(source)
                 await self._emit({"type": "transcript_discard", "utterance_id": event.utterance_id})
             else:
                 self._queues[source].put_nowait((event, ended_at))
+
+    def _drop_early(self, source: AudioSource) -> None:
+        early = self._early.pop(source, None)
+        if early is not None:
+            early.task.cancel()
+
+    def _take_early(
+        self, source: AudioSource, event: UtteranceEnded
+    ) -> "asyncio.Task[Transcript] | None":
+        """The pause's transcription, if it covers exactly this utterance's audio."""
+        early = self._early.get(source)
+        if early is None or early.utterance_id != event.utterance_id:
+            return None
+        del self._early[source]
+        if early.pcm != event.pcm:  # they spoke again after the pause
+            early.task.cancel()
+            return None
+        return early.task
 
     async def _partial(self, source: AudioSource, event: InterimReady) -> None:
         try:
@@ -204,8 +245,19 @@ class TranscriptionConsumer:
         queue = self._queues[source]
         while (item := await queue.get()) is not None:
             event, ended_at = item
+            early = self._take_early(source, event)
             try:
-                transcript = await self._transcriber.transcribe(event.pcm, self._hints)
+                transcript = None
+                # Taken out of _early, nothing else cancels it: a CancelledError while awaiting
+                # it is this worker being cancelled, and must propagate.
+                if early is not None and not early.cancelled():
+                    try:
+                        transcript = await early
+                        self._log.debug("stt_early_reused", utterance_id=event.utterance_id)
+                    except TranscriptionError:
+                        transcript = None  # transcribe again below
+                if transcript is None:
+                    transcript = await self._transcriber.transcribe(event.pcm, self._hints)
             except TranscriptionError as exc:
                 await self._report_error(str(exc))
                 await self._emit({"type": "transcript_discard", "utterance_id": event.utterance_id})
@@ -312,3 +364,9 @@ class TranscriptionConsumer:
         if now - self._last_error_report >= self.ERROR_REPORT_INTERVAL_S:
             self._last_error_report = now
             await self._emit({"type": "error", "code": "transcription_failed", "message": message})
+
+
+def _consume_exception(task: "asyncio.Task[Transcript]") -> None:
+    """An early transcription nobody ends up awaiting mustn't log "exception never retrieved"."""
+    if not task.cancelled():
+        task.exception()
