@@ -7,15 +7,22 @@ export interface AnswersState {
   highlightedId: string | null;
   /** Bumped on every duplicate, so the same answer can flash again. */
   highlightSeq: number;
+  /**
+   * What the interviewer just said, while the copilot decides whether it's a question and starts
+   * the answer. Null when it isn't working on anything.
+   */
+  thinking: string | null;
 }
 
-export const EMPTY_ANSWERS: AnswersState = { items: [], highlightedId: null, highlightSeq: 0 };
+export const EMPTY_ANSWERS: AnswersState = { items: [], highlightedId: null, highlightSeq: 0, thinking: null };
 
 export type AnswerEvent =
   | { type: "answer_started"; answer: AnswerRead }
   | { type: "answer_delta"; answer_id: string; text: string }
   | { type: "answer_completed" | "answer_cancelled" | "answer_failed"; answer: AnswerRead }
-  | { type: "question_duplicate"; answer_id: string; question: string };
+  | { type: "question_duplicate"; answer_id: string; question: string }
+  | { type: "copilot_state"; state: "thinking"; turn: string }
+  | { type: "copilot_state"; state: "idle" };
 
 function upsert(items: AnswerRead[], answer: AnswerRead): AnswerRead[] {
   const index = items.findIndex((a) => a.id === answer.id);
@@ -27,8 +34,12 @@ function upsert(items: AnswerRead[], answer: AnswerRead): AnswerRead[] {
 
 export function applyAnswerEvent(state: AnswersState, event: AnswerEvent): AnswersState {
   switch (event.type) {
+    case "copilot_state":
+      return { ...state, thinking: event.state === "thinking" ? event.turn : null };
     case "answer_started":
     case "answer_completed":
+      // An answer (generated, or a prepared one served whole) ends the wait for one.
+      return { ...state, items: upsert(state.items, event.answer), thinking: null };
     case "answer_cancelled":
     case "answer_failed":
       return { ...state, items: upsert(state.items, event.answer) };
@@ -40,7 +51,7 @@ export function applyAnswerEvent(state: AnswersState, event: AnswerEvent): Answe
         ),
       };
     case "question_duplicate":
-      return { ...state, highlightedId: event.answer_id, highlightSeq: state.highlightSeq + 1 };
+      return { ...state, highlightedId: event.answer_id, highlightSeq: state.highlightSeq + 1, thinking: null };
   }
 }
 

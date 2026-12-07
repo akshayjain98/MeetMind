@@ -164,13 +164,22 @@ class Rig:
 
 
 async def make_rig(
-    engine: AsyncEngine, llm: FakeLLM, *, embedder: HashingEmbeddingProvider | None = None
+    engine: AsyncEngine,
+    llm: FakeLLM,
+    *,
+    embedder: HashingEmbeddingProvider | None = None,
+    settings: dict[str, Any] | None = None,
 ) -> Rig:
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory() as db:
         meeting = Meeting(
             project=Project(
-                profile=UserProfile(username="alice", password_hash="x", full_name="Alice"),
+                profile=UserProfile(
+                    username="alice",
+                    password_hash="x",
+                    full_name="Alice",
+                    copilot_settings=settings or {},
+                ),
                 name="Ledger",
                 overview="Card payments for merchants. Built in 2022.",
             )
@@ -258,6 +267,58 @@ async def test_statements_and_backchannels_are_ignored(rig: Rig) -> None:
     await asyncio.sleep(0.3)
     assert rig.emitted.of("answer_started") == []
     assert await rig.answers() == []
+
+
+async def test_the_ui_hears_about_a_turn_before_its_answer(rig: Rig) -> None:
+    await rig.say("How did you build the ledger?")
+    await wait_for(lambda: bool(rig.emitted.of("answer_completed")))
+    kinds = [e["type"] for e in rig.emitted.events]
+    assert kinds.index("copilot_state") < kinds.index("answer_started")
+    [state] = rig.emitted.of("copilot_state")  # the answer itself ends "thinking"
+    assert state == {
+        "type": "copilot_state",
+        "state": "thinking",
+        "turn": "How did you build the ledger?",
+    }
+
+
+async def test_a_turn_that_needs_no_answer_goes_back_to_idle(rig: Rig) -> None:
+    await rig.say("Okay, great.")  # backchannel: not even "thinking"
+    await asyncio.sleep(0.2)
+    assert rig.emitted.of("copilot_state") == []
+    await rig.say("We use Kafka a lot here too.")
+    await wait_for(lambda: len(rig.emitted.of("copilot_state")) == 2)
+    assert [e["state"] for e in rig.emitted.of("copilot_state")] == ["thinking", "idle"]
+
+
+async def test_answer_speed_setting_tunes_the_copilot(engine: AsyncEngine, clean_db: None) -> None:
+    careful = await make_rig(engine, FakeLLM(), settings={"answer_speed": "careful"})
+    assert careful.copilot._turn_gap_s == 2.0  # waits longer for the interviewer to finish
+    assert not careful.copilot._speculate_all
+
+
+async def test_fastest_speed_writes_early_for_any_substantive_turn(
+    engine: AsyncEngine, clean_db: None
+) -> None:
+    rig = await make_rig(engine, FakeLLM(), settings={"answer_speed": "fastest"})
+    assert rig.copilot._turn_gap_s == 0.08  # never slower than the server's own setting
+    # Doesn't read like a question, so only the fastest speed starts writing during detection.
+    statement = "Your notes say the ledger handles card payments for merchants"
+    assert rig.copilot._worth_speculating(statement)
+    assert not rig.copilot._worth_speculating("Sounds good to me")  # too short to be one
+
+
+async def test_balanced_speed_writes_early_only_for_question_like_turns(rig: Rig) -> None:
+    assert not rig.copilot._worth_speculating(
+        "Your notes say the ledger handles card payments for merchants"
+    )
+    assert rig.copilot._worth_speculating("What's the ledger built on")
+
+
+async def test_answers_are_scripts_to_read_aloud_by_default(rig: Rig) -> None:
+    await rig.say("How did you build the ledger?")
+    await wait_for(lambda: bool(rig.emitted.of("answer_completed")))
+    assert "more sentences" in rig.llm.stream_calls[-1]
 
 
 async def test_turn_fragments_are_joined(rig: Rig) -> None:

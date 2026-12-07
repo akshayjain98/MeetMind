@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.models import Project, UserProfile
+from app.schemas.settings import AnswerStyle, load_settings
 
 PROFILE_CAP = 4_000
 PROJECT_CAP = 8_000
@@ -21,6 +22,8 @@ class CopilotContext:
     profile_text: str
     project_text: str
     style: dict[str, Any] = field(default_factory=dict)
+    # "script": sentences to read aloud as they are; "points": an opener plus talking points.
+    answer_style: AnswerStyle = "script"
 
     @property
     def language(self) -> str:
@@ -91,4 +94,5 @@ def build_context(profile: UserProfile, project: Project) -> CopilotContext:
         profile_text=render_profile(profile),
         project_text=render_project(project),
         style=dict(profile.communication_style or {}),
+        answer_style=load_settings(profile.copilot_settings).answer_style,
     )

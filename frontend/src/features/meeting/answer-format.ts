@@ -3,6 +3,8 @@
 export interface AnswerParts {
   /** The sentence to start saying straight away. */
   opener: string;
+  /** A read-aloud answer: the sentences after the opener, one per line, in order. */
+  sentences: string[];
   /** Talking points, in the order to say them. */
   points: string[];
 }
@@ -10,20 +12,24 @@ export interface AnswerParts {
 const POINT_MARKER = /^\s*[-•*]\s+/;
 
 /**
- * Splits "opening sentence\n- point\n- point" into its parts. Works on partial text while the
- * answer streams, and on older answers written as one paragraph (all opener, no points).
+ * Splits an answer into its parts. Two shapes come from the model:
+ * "opener\n- point\n- point" (talking points) and "opener\nsentence\nsentence" (a script to
+ * read aloud). Works on partial text while the answer streams, and on older answers written as
+ * one paragraph (all opener).
  */
 export function splitAnswer(text: string): AnswerParts {
-  const opener: string[] = [];
+  let opener = "";
+  const sentences: string[] = [];
   const points: string[] = [];
   for (const raw of text.split("\n")) {
     const line = raw.trim();
     if (!line || /^[-•*]$/.test(line)) continue; // blank, or a point that's still arriving
     if (POINT_MARKER.test(raw)) points.push(line.replace(POINT_MARKER, ""));
-    else if (points.length === 0) opener.push(line);
-    else points.push(line); // unmarked line after the points started: still a point
+    else if (points.length > 0) points.push(line); // unmarked line after the points started: still a point
+    else if (!opener) opener = line;
+    else sentences.push(line);
   }
-  return { opener: opener.join(" "), points };
+  return { opener, sentences, points };
 }
 
 export interface Point {

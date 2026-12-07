@@ -47,6 +47,11 @@ class UserProfile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     communication_style: Mapped[dict[str, Any]] = mapped_column(
         default=dict, server_default=EMPTY_JSON_OBJECT
     )
+    # How the live copilot behaves: {"answer_speed", "answer_style", "mini_text_size", ...}.
+    # Validated by app.schemas.settings.CopilotSettings; missing keys take its defaults.
+    copilot_settings: Mapped[dict[str, Any]] = mapped_column(
+        default=dict, server_default=EMPTY_JSON_OBJECT
+    )
 
     projects: Mapped[list["Project"]] = relationship(
         back_populates="profile", cascade="all, delete-orphan", passive_deletes=True

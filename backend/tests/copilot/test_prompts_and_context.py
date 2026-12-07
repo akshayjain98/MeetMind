@@ -8,14 +8,16 @@ from app.copilot.prompts import (
     Evidence,
     Line,
     answer_prompt,
+    answer_system,
     detection_prompt,
     step_length,
 )
 from app.models import Project, UserProfile
 
 
-def profile() -> UserProfile:
+def profile(answer_style: str = "points") -> UserProfile:
     return UserProfile(
+        copilot_settings={"answer_style": answer_style},
         full_name="Alice Doe",
         headline="Backend engineer",
         years_of_experience=Decimal("8.5"),
@@ -114,6 +116,26 @@ def test_answer_prompt_outlines_technical_and_behavioral_questions() -> None:
     for category in (None, "project", "experience", "other"):
         assert "<format>" not in answer_prompt(ctx, [], [], "Q?", category=category)
     assert "<format>" in ANSWER_SYSTEM
+
+
+def test_script_style_asks_for_sentences_to_read_aloud() -> None:
+    ctx = build_context(profile("script"), project())
+    assert ctx.answer_style == "script"
+    prompt = answer_prompt(ctx, [], [], "Why Postgres?", length="short")
+    assert "length: short (opening sentence plus at most 3 more sentences, ~35 words" in prompt
+    system = answer_system("script")
+    assert "out loud, word for word" in system
+    assert "No bullets" in system and "never print" in system  # outline labels stay unsaid
+    assert "Never invent" in system and META_DELIMITER in system
+
+
+def test_unknown_or_missing_settings_fall_back_to_defaults() -> None:
+    from app.schemas.settings import load_settings
+
+    assert load_settings(None).answer_style == "script"
+    loaded = load_settings({"answer_speed": "warp", "answer_style": "points", "old_key": 1})
+    assert loaded.answer_speed == "balanced"  # invalid value dropped
+    assert loaded.answer_style == "points"  # valid values kept
 
 
 def test_step_length_moves_along_the_scale_and_clamps() -> None:

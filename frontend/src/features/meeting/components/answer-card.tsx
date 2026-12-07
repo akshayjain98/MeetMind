@@ -55,7 +55,7 @@ export function AnswerCard({
   const streaming = answer.status === "streaming";
   const status = STATUS[answer.status];
   const typed = answer.origin === "typed";
-  const { opener, points } = splitAnswer(answer.answer_text);
+  const { opener, sentences, points } = splitAnswer(answer.answer_text);
   const cursor = streaming && answer.answer_text && (
     <span className="ml-0.5 inline-block h-[1em] w-0.5 animate-pulse bg-current align-middle" aria-hidden />
   );
@@ -115,9 +115,15 @@ export function AnswerCard({
               )}
             >
               {opener}
-              {points.length === 0 && cursor}
+              {sentences.length === 0 && points.length === 0 && cursor}
             </p>
           )}
+          {sentences.map((sentence, i) => (
+            <p key={i} className={cn(prominent ? "text-xl leading-snug" : "text-sm leading-relaxed")}>
+              {sentence}
+              {i === sentences.length - 1 && points.length === 0 && cursor}
+            </p>
+          ))}
           {points.length > 0 && (
             <ul
               aria-label="Talking points"

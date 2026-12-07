@@ -373,6 +373,7 @@ export class LiveMeetingController {
       case "answer_cancelled":
       case "answer_failed":
       case "question_duplicate":
+      case "copilot_state":
         this.update({ answers: applyAnswerEvent(this.snapshot.answers, message) });
         break;
       case "speech":

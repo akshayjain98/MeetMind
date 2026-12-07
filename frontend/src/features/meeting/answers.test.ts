@@ -43,4 +43,14 @@ describe("answers state", () => {
       ["a9", "streaming"],
     ]);
   });
+
+  it("tracks the turn the copilot is working on until an answer (or a no) arrives", () => {
+    const thinking = apply({ type: "copilot_state", state: "thinking", turn: "How did you scale it?" });
+    expect(thinking.thinking).toBe("How did you scale it?");
+    expect(applyAnswerEvent(thinking, { type: "answer_started", answer: answer() }).thinking).toBeNull();
+    expect(applyAnswerEvent(thinking, { type: "copilot_state", state: "idle" }).thinking).toBeNull();
+    expect(
+      applyAnswerEvent(thinking, { type: "question_duplicate", answer_id: "a1", question: "q" }).thinking,
+    ).toBeNull();
+  });
 });

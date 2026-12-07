@@ -58,7 +58,10 @@ class Settings(BaseSettings):
     # Separate lines with "|" in the environment variable.
     stt_fake_script: Annotated[list[str], NoDecode] = []
     stt_model: str = "gemini-3.5-flash"
-    stt_partials: bool = True  # re-transcribe in-progress speech every ~2 s for live partials
+    stt_partials: bool = True  # re-transcribe in-progress speech for live partial captions
+    # How often in-progress speech is re-transcribed for its live caption ("balanced" speed;
+    # the user's answer-speed setting moves it, see app/copilot/tuning.py).
+    stt_partial_interval_ms: int = Field(default=1_500, ge=500, le=10_000)
     stt_silence_ms: int = Field(default=700, ge=200, le=3_000)  # pause that ends an utterance
     # Start transcribing after this much silence; used as the final if the speaker stays quiet.
     # Saves (stt_silence_ms - stt_pause_ms) per turn. 0 turns it off.
@@ -71,8 +74,8 @@ class Settings(BaseSettings):
     llm_provider: Literal["gemini", "fake"] = "gemini"
     llm_model: str = "gemini-3.5-flash"
     # Wait this long after the interviewer stops for more words, unless the turn already reads
-    # like a complete question.
-    copilot_turn_gap_ms: int = Field(default=1_500, ge=0, le=10_000)
+    # like a complete question. This is the "balanced" answer speed; the user's setting moves it.
+    copilot_turn_gap_ms: int = Field(default=900, ge=0, le=10_000)
     # Start writing the answer while detection is still deciding, for turns that read like a
     # question; shown only once detection agrees. Costs a discarded generation when it doesn't.
     copilot_speculate: bool = True

@@ -319,6 +319,47 @@
         "title": "CommunicationStyle",
         "type": "object"
       },
+      "CopilotSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "answer_speed": {
+            "default": "balanced",
+            "enum": [
+              "fastest",
+              "balanced",
+              "careful"
+            ],
+            "title": "Answer Speed",
+            "type": "string"
+          },
+          "answer_style": {
+            "default": "script",
+            "enum": [
+              "script",
+              "points"
+            ],
+            "title": "Answer Style",
+            "type": "string"
+          },
+          "mini_text_size": {
+            "default": "large",
+            "enum": [
+              "normal",
+              "large",
+              "huge"
+            ],
+            "title": "Mini Text Size",
+            "type": "string"
+          },
+          "show_live_words": {
+            "default": true,
+            "title": "Show Live Words",
+            "type": "boolean"
+          }
+        },
+        "title": "CopilotSettings",
+        "type": "object"
+      },
       "DocumentRead": {
         "properties": {
           "chunk_count": {
@@ -3960,6 +4001,96 @@
         "summary": "Search Knowledge",
         "tags": [
           "documents"
+        ]
+      }
+    },
+    "/api/v1/settings": {
+      "get": {
+        "operationId": "read_settings_api_v1_settings_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CopilotSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation error"
+          }
+        },
+        "summary": "Read Settings",
+        "tags": [
+          "settings"
+        ]
+      },
+      "put": {
+        "operationId": "save_settings_api_v1_settings_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CopilotSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CopilotSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation error"
+          }
+        },
+        "summary": "Save Settings",
+        "tags": [
+          "settings"
         ]
       }
     }

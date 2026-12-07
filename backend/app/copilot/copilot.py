@@ -40,7 +40,9 @@ from app.copilot.text import (
     looks_like_question,
     question_hash,
     similarity,
+    words,
 )
+from app.copilot.tuning import copilot_tuning
 from app.core.logging import get_logger
 from app.models import (
     AIAnswer,
@@ -66,6 +68,7 @@ from app.realtime.protocol import (
     SourceState,
 )
 from app.schemas.answer import AnswerRead
+from app.schemas.settings import load_settings
 
 logger = get_logger(__name__)
 
@@ -179,7 +182,9 @@ class Copilot:
         self._detector = detector
         self._generator = generator
         self._llm_model_id = llm_model_id
+        self._base_turn_gap_ms = turn_gap_ms
         self._turn_gap_s = turn_gap_ms / 1000
+        self._speculate_all = False  # set from the user's answer speed at start
         self._clock = clock
         self._match_prepared = match_prepared
         self._speculate = speculate
@@ -212,6 +217,11 @@ class Copilot:
             ).first()
             if row is not None:
                 self._context = build_context(row[1], row[0])
+                tuning = copilot_tuning(
+                    load_settings(row[1].copilot_settings).answer_speed, self._base_turn_gap_ms
+                )
+                self._turn_gap_s = tuning.turn_gap_ms / 1000
+                self._speculate_all = tuning.speculate_all
             # A connection that died mid-answer can leave rows STREAMING forever. Nothing streams
             # for this meeting except through this connection (a previous one is being replaced
             # and cancels its own answer), so close them out.
@@ -455,104 +465,135 @@ class Copilot:
             # Retrieval doesn't depend on detection's verdict for most questions: start it now
             # so its embedding + vector search overlap the detection call.
             backchannel = is_backchannel(turn)
-            prefetch = (
-                None
-                if backchannel
-                else self._spawn(self._generator.retrieve(self._context.project_id, turn))
-            )
-            # Same for the prepared-answer lookup (it shares the turn's embedding request).
-            prepared = None if backchannel else self._spawn(self._lookup_prepared(turn))
-            speculation = (
-                self._start_speculation(turn, history, prefetch, prepared)
-                if prefetch is not None
-                and self._speculate
-                and looks_like_question(turn)
-                and self._find_duplicate(turn) is None
-                else None
-            )
-            adopted = False
+            if not backchannel:
+                # Tell the user right away that the turn was heard and is being looked at:
+                # until the answer starts, this is the only sign the copilot is on it.
+                await self._emit({"type": "copilot_state", "state": "thinking", "turn": turn})
+            handled = False  # an answer (or a pointer to an earlier one) went out
             try:
-                detect_started = self._clock()
-                detection = await self._detector.detect(self._context, history, turn)
-                detect_ms = round((self._clock() - detect_started) * 1000)
-                question = (detection.standalone_question.strip() if detection else "") or turn
-                is_follow_up = bool(detection and detection.is_follow_up)
-                current = _Turn(
-                    question,
-                    segments[-1].id,
-                    [*history, Line("Interviewer", turn)],
-                    is_follow_up,
-                    category=detection.category if detection else None,
-                )
-                if not backchannel:
-                    self._last_turn = current
-                if not force and not should_answer(detection):
-                    return
-                hit = await self._reuse_prepared(prepared, turn, question, is_follow_up)
-                adopted = (
-                    speculation is not None
-                    and hit is None
-                    and similarity(turn, question) >= self.PREFETCH_REUSE_SIMILARITY
-                    and _outline(speculation.category) == _outline(current.category)
-                )
-                chunks = (
-                    None
-                    if hit is not None or adopted
-                    else await self._reuse_prefetch(prefetch, turn, question, is_follow_up)
+                handled = await self._settle_turn(
+                    segments, turn, history, backchannel, speech_ended_at, force=force
                 )
             finally:
-                if speculation is not None and not adopted:
-                    speculation.cancel()
-                for task in (prefetch, prepared):
-                    # An adopted speculation may still be waiting on the evidence.
-                    if task is not None and not task.done() and not (adopted and task is prefetch):
-                        task.cancel()
-            self._log.info(
-                "question_detected",
-                detect_ms=detect_ms,
-                prepared=hit is not None,
-                speculated=speculation is not None,
-                speculation_used=adopted,
-                prefetch_reused=chunks is not None,
-                since_speech_end_ms=_elapsed_ms(self._clock(), speech_ended_at),
-            )
+                if not backchannel and not handled:
+                    await self._emit({"type": "copilot_state", "state": "idle"})
 
-            duplicate = None if force else self._find_duplicate(question)
-            if duplicate is not None:
-                if speculation is not None:
-                    speculation.cancel()
-                current.answer_id = duplicate
-                self._log.info("question_duplicate", answer_id=str(duplicate))
-                await self._emit(
-                    {
-                        "type": "question_duplicate",
-                        "answer_id": str(duplicate),
-                        "question": question,
-                    }
-                )
-                return
-            parent = self._last_answer_id if is_follow_up else None
-            if hit is not None:
-                current.answer_id = await self._serve_prepared(
-                    question,
-                    hit,
-                    trigger=current.trigger,
-                    parent=parent,
-                    history=current.history,
-                    speech_ended_at=speech_ended_at,
-                    category=current.category,
-                )
-                return
-            current.answer_id = await self._start_answer(
+    async def _settle_turn(
+        self,
+        segments: list[TranscriptSegment],
+        turn: str,
+        history: list[Line],
+        backchannel: bool,
+        speech_ended_at: float | None,
+        *,
+        force: bool,
+    ) -> bool:
+        """Detect, then answer. True if an answer or a duplicate pointer was sent."""
+        assert self._context is not None
+        prefetch = (
+            None
+            if backchannel
+            else self._spawn(self._generator.retrieve(self._context.project_id, turn))
+        )
+        # Same for the prepared-answer lookup (it shares the turn's embedding request).
+        prepared = None if backchannel else self._spawn(self._lookup_prepared(turn))
+        speculation = (
+            self._start_speculation(turn, history, prefetch, prepared)
+            if prefetch is not None
+            and self._speculate
+            and self._worth_speculating(turn)
+            and self._find_duplicate(turn) is None
+            else None
+        )
+        adopted = False
+        try:
+            detect_started = self._clock()
+            detection = await self._detector.detect(self._context, history, turn)
+            detect_ms = round((self._clock() - detect_started) * 1000)
+            question = (detection.standalone_question.strip() if detection else "") or turn
+            is_follow_up = bool(detection and detection.is_follow_up)
+            current = _Turn(
                 question,
+                segments[-1].id,
+                [*history, Line("Interviewer", turn)],
+                is_follow_up,
+                category=detection.category if detection else None,
+            )
+            if not backchannel:
+                self._last_turn = current
+            if not force and not should_answer(detection):
+                return False
+            hit = await self._reuse_prepared(prepared, turn, question, is_follow_up)
+            adopted = (
+                speculation is not None
+                and hit is None
+                and similarity(turn, question) >= self.PREFETCH_REUSE_SIMILARITY
+                and _outline(speculation.category) == _outline(current.category)
+            )
+            chunks = (
+                None
+                if hit is not None or adopted
+                else await self._reuse_prefetch(prefetch, turn, question, is_follow_up)
+            )
+        finally:
+            if speculation is not None and not adopted:
+                speculation.cancel()
+            for task in (prefetch, prepared):
+                # An adopted speculation may still be waiting on the evidence.
+                if task is not None and not task.done() and not (adopted and task is prefetch):
+                    task.cancel()
+        self._log.info(
+            "question_detected",
+            detect_ms=detect_ms,
+            prepared=hit is not None,
+            speculated=speculation is not None,
+            speculation_used=adopted,
+            prefetch_reused=chunks is not None,
+            since_speech_end_ms=_elapsed_ms(self._clock(), speech_ended_at),
+        )
+
+        duplicate = None if force else self._find_duplicate(question)
+        if duplicate is not None:
+            if speculation is not None:
+                speculation.cancel()
+            current.answer_id = duplicate
+            self._log.info("question_duplicate", answer_id=str(duplicate))
+            await self._emit(
+                {
+                    "type": "question_duplicate",
+                    "answer_id": str(duplicate),
+                    "question": question,
+                }
+            )
+            return True
+        parent = self._last_answer_id if is_follow_up else None
+        if hit is not None:
+            current.answer_id = await self._serve_prepared(
+                question,
+                hit,
                 trigger=current.trigger,
                 parent=parent,
                 history=current.history,
-                chunks=chunks,
                 speech_ended_at=speech_ended_at,
                 category=current.category,
-                speculation=speculation if adopted else None,
             )
+            return True
+        current.answer_id = await self._start_answer(
+            question,
+            trigger=current.trigger,
+            parent=parent,
+            history=current.history,
+            chunks=chunks,
+            speech_ended_at=speech_ended_at,
+            category=current.category,
+            speculation=speculation if adopted else None,
+        )
+        return True
+
+    def _worth_speculating(self, turn: str) -> bool:
+        """Start writing before detection has decided? Turns that read like a question always;
+        at the fastest speed, any turn long enough to be one."""
+        return looks_like_question(turn) or (self._speculate_all and len(words(turn)) >= 5)
 
     def _start_speculation(
         self,

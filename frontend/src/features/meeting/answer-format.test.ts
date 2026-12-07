@@ -6,25 +6,43 @@ describe("splitAnswer", () => {
   it("splits the opening sentence from the talking points", () => {
     expect(splitAnswer("We chose Postgres for the ledger.\n- strong consistency\n- double-entry in SQL")).toEqual({
       opener: "We chose Postgres for the ledger.",
+      sentences: [],
       points: ["strong consistency", "double-entry in SQL"],
     });
   });
 
   it("handles partial text while streaming", () => {
-    expect(splitAnswer("We chose Post")).toEqual({ opener: "We chose Post", points: [] });
-    expect(splitAnswer("We chose Postgres.\n- str")).toEqual({ opener: "We chose Postgres.", points: ["str"] });
-    expect(splitAnswer("We chose Postgres.\n-")).toEqual({ opener: "We chose Postgres.", points: [] });
+    expect(splitAnswer("We chose Post")).toEqual({ opener: "We chose Post", sentences: [], points: [] });
+    expect(splitAnswer("We chose Postgres.\n- str")).toEqual({
+      opener: "We chose Postgres.",
+      sentences: [],
+      points: ["str"],
+    });
+    expect(splitAnswer("We chose Postgres.\n-")).toEqual({ opener: "We chose Postgres.", sentences: [], points: [] });
   });
 
   it("treats a one-paragraph answer as the opener", () => {
     expect(splitAnswer("Sure. Card payments for merchants.")).toEqual({
       opener: "Sure. Card payments for merchants.",
+      sentences: [],
+      points: [],
+    });
+  });
+
+  it("keeps a read-aloud script as one sentence per line", () => {
+    expect(splitAnswer("We built it on Postgres.\nThe main reason was consistency.\n\nSo each transfer")).toEqual({
+      opener: "We built it on Postgres.",
+      sentences: ["The main reason was consistency.", "So each transfer"],
       points: [],
     });
   });
 
   it("accepts other bullet markers and skips blank lines", () => {
-    expect(splitAnswer("Yes.\n\n• one\n* two\nthree")).toEqual({ opener: "Yes.", points: ["one", "two", "three"] });
+    expect(splitAnswer("Yes.\n\n• one\n* two\nthree")).toEqual({
+      opener: "Yes.",
+      sentences: [],
+      points: ["one", "two", "three"],
+    });
   });
 });
 

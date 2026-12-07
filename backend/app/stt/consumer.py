@@ -1,6 +1,7 @@
 """Live transcription of a meeting's audio: an AudioConsumer for the meeting WebSocket."""
 
 import asyncio
+import dataclasses
 import functools
 import time
 import uuid
@@ -12,10 +13,12 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.copilot.tuning import partial_interval_ms
 from app.core.logging import get_logger
 from app.models import AudioSource, Meeting, Project, SpeakerRole, TranscriptSegment, UserProfile
 from app.realtime.audio import EmitFn
 from app.realtime.protocol import AudioFrame, SourceState
+from app.schemas.settings import load_settings
 from app.stt.base import Transcriber, Transcript, TranscriptionError, TranscriptionHints
 from app.stt.segmenter import (
     InterimReady,
@@ -326,7 +329,8 @@ class TranscriptionConsumer:
         return -1 if value is None else int(value)
 
     async def _load_hints(self) -> TranscriptionHints:
-        """Language and spelling hints from the profile and the meeting's project."""
+        """Language and spelling hints from the profile and the meeting's project. Also applies
+        the user's settings to the segmenters about to be created."""
         async with self._session_factory() as db:
             row = (
                 await db.execute(
@@ -339,6 +343,13 @@ class TranscriptionConsumer:
         if row is None:
             return TranscriptionHints()
         project, profile = row
+        # The user's answer speed decides how often live captions refresh.
+        speed = load_settings(profile.copilot_settings).answer_speed
+        interval = partial_interval_ms(speed, self._segmenter_config.interim_interval_ms)
+        if interval != self._segmenter_config.interim_interval_ms:
+            self._segmenter_config = dataclasses.replace(
+                self._segmenter_config, interim_interval_ms=interval
+            )
         terms: list[str] = [project.name, *project.technologies]
         terms += [s.get("name", "") for s in profile.technical_skills]
         seen: set[str] = set()

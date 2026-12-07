@@ -19,6 +19,11 @@ from app.copilot.text import (
         "Tell me about the hardest bug you fixed",
         "Walk me through the deployment pipeline",
         "um can you explain the outbox pattern",
+        # Contractions and polite requests, with no question mark from transcription.
+        "What's your experience with Kafka",
+        "How's the deployment handled",
+        "So I'd like to hear about your caching layer",
+        "I want to know more about the migration",
     ],
 )
 def test_questions(text: str) -> None:
@@ -26,7 +31,15 @@ def test_questions(text: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "text", ["Great, thanks.", "Okay", "We use Kafka at our company as well.", "Mm hmm", ""]
+    "text",
+    [
+        "Great, thanks.",
+        "Okay",
+        "We use Kafka at our company as well.",
+        "Mm hmm",
+        "",
+        "I want to tell you a bit about the team",
+    ],
 )
 def test_not_questions(text: str) -> None:
     assert not looks_like_question(text)

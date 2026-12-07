@@ -96,8 +96,8 @@ def detection_prompt(context: CopilotContext, history: list[Line], turn: str) ->
     )
 
 
-ANSWER_SYSTEM = f"""You are a discreet interview copilot. The candidate glances at your suggestion
-while speaking, so write what they should say: first person, natural spoken language.
+_POINTS_FORMAT = """The candidate glances at your suggestion while speaking, so write what they
+should say: first person, natural spoken language.
 
 Format (must be readable at a glance, mid-conversation):
 - Line 1: one short sentence that answers the question directly, so the candidate can start
@@ -106,9 +106,25 @@ Format (must be readable at a glance, mid-conversation):
   key fact, reason or example, in the order to say them.
 - No other markdown, no headings, no blank lines.
 - When <format> is given, the talking points follow it: start each with the label shown, keep
-  the order, and leave out a label the materials can't support rather than invent its content.
+  the order, and leave out a label the materials can't support rather than invent its content."""
 
-Grounding rules (most important):
+_SCRIPT_FORMAT = """The candidate reads your answer out loud, word for word, while the interviewer
+watches. Write exactly what they will say: first person, the way a person talks, not writes.
+
+Format (a script to read aloud, one sentence per line):
+- Line 1: one short sentence that answers the question directly, so the candidate can start
+  talking immediately.
+- Then one sentence per line, in the order to say them. Each is short (at most ~18 words),
+  uses everyday words and contractions ("I'd", "we'd"), and flows from the one before
+  ("So…", "The main reason was…", "In the end…"). Easy to say without stumbling.
+- No bullets, dashes, labels, markdown, headings, brackets or blank lines. Spell out symbols
+  the way they are said ("about 40 percent", not "~40%").
+- When <format> is given, follow the order of its parts, as plain spoken sentences: never print
+  its labels, and leave out a part the materials can't support rather than invent its content."""
+
+_ANSWER_INTRO = "You are a discreet interview copilot."
+
+_GROUNDING = f"""Grounding rules (most important):
 - Use ONLY facts from <profile>, <project> and <evidence>. Never invent technologies, numbers,
   metrics, team sizes, dates, names, outcomes or achievements.
 - If the question needs facts that aren't provided, answer with what is known, phrased honestly
@@ -119,6 +135,15 @@ Grounding rules (most important):
 After the answer, output a line containing exactly {META_DELIMITER} followed by one line of JSON:
 {{"missing_information": ["short description of each missing fact"], "evidence": ["E1", ...]}}
 "evidence" lists the evidence labels you actually used (may be empty)."""
+
+
+def answer_system(style: str = "points") -> str:
+    """The system prompt for a spoken answer: a read-aloud ``script`` or talking ``points``."""
+    body = _SCRIPT_FORMAT if style == "script" else _POINTS_FORMAT
+    return f"{_ANSWER_INTRO} {body}\n\n{_GROUNDING}"
+
+
+ANSWER_SYSTEM = answer_system("points")
 
 
 LOOKUP_SYSTEM = f"""You are a discreet interview copilot. Mid-interview, the candidate typed a
@@ -173,9 +198,14 @@ def answer_prompt(
         "\n".join(f"[{e.label}] ({e.source}) {_escape(e.text)}" for e in evidence)
         or "(no matching documents)"
     )
+    rest = (
+        f"at most {points + 1} more sentences"
+        if context.answer_style == "script"
+        else f"at most {points} talking points"
+    )
     style_text = (
         f"tone: {style.get('tone') or 'conversational'}; length: {length} (opening sentence plus"
-        f" at most {points} talking points, ~{words} words in total);"
+        f" {rest}, ~{words} words in total);"
         f" language: {context.language}" + (f"; candidate's notes: {notes}" if notes else "")
     )
     return (

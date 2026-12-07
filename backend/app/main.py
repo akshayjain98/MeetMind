@@ -72,6 +72,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         silence_ms=settings.stt_silence_ms,
         max_utterance_ms=settings.stt_max_utterance_ms,
         pause_ms=settings.stt_pause_ms,
+        interim_interval_ms=settings.stt_partial_interval_ms,
     )
     app.state.transcriber = transcriber
     # Live audio consumers, created per meeting connection.

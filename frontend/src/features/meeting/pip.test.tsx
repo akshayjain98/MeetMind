@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { EMPTY_ANSWERS } from "./answers";
-import { MiniAnswerView } from "./components/mini-answer-view";
+import { GUIDE_SEEN_KEY, MiniAnswerView } from "./components/mini-answer-view";
 import { useMeetingHotkeys } from "./hotkeys";
 import { MINI_WINDOW_SIZE, copyStyles, pipSupported, useMiniWindow } from "./pip";
 import { answer } from "./test-fakes";
@@ -27,6 +27,7 @@ function installPip() {
 }
 
 afterEach(() => {
+  localStorage.clear();
   delete window.documentPictureInPicture;
   document.head.querySelectorAll("style[data-test]").forEach((s) => s.remove());
   document.documentElement.className = "";
@@ -129,5 +130,49 @@ describe("MiniAnswerView", () => {
     render(<MiniAnswerView answers={EMPTY_ANSWERS} reconnecting onAnswerNow={vi.fn()} onCancel={vi.fn()} onRedo={vi.fn()} onAsk={vi.fn()} />);
     expect(screen.getByText(/Suggested answers appear here/)).toBeInTheDocument();
     expect(screen.getByText("Reconnecting…")).toBeInTheDocument();
+  });
+
+  it("lays out a read-aloud answer one sentence per line, at the chosen size", () => {
+    const answers = {
+      ...EMPTY_ANSWERS,
+      items: [answer({ status: "completed", answer_text: "We built it on Postgres.\nThe main reason was consistency." })],
+    };
+    render(
+      <MiniAnswerView
+        answers={answers}
+        settings={{ mini_text_size: "huge", show_live_words: true }}
+        reconnecting={false}
+        onAnswerNow={vi.fn()}
+        onCancel={vi.fn()}
+        onRedo={vi.fn()}
+        onAsk={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Say this")).toBeInTheDocument();
+    expect(screen.getByText("We built it on Postgres.")).toHaveClass("text-4xl");
+    expect(screen.getByText("The main reason was consistency.")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Answer ready");
+  });
+
+  it("explains itself the first time, and remembers the guide was closed", async () => {
+    const props = {
+      answers: EMPTY_ANSWERS,
+      reconnecting: false,
+      onAnswerNow: vi.fn(),
+      onCancel: vi.fn(),
+      onRedo: vi.fn(),
+      onAsk: vi.fn(),
+    };
+    const { unmount } = render(<MiniAnswerView {...props} />);
+    expect(screen.getByRole("region", { name: "Quick guide" })).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Got it" }));
+    expect(screen.queryByRole("region", { name: "Quick guide" })).not.toBeInTheDocument();
+    expect(localStorage.getItem(GUIDE_SEEN_KEY)).toBe("1");
+    unmount();
+    render(<MiniAnswerView {...props} />);
+    expect(screen.queryByRole("region", { name: "Quick guide" })).not.toBeInTheDocument();
+    // ...but it's one click away.
+    await userEvent.setup().click(screen.getByRole("button", { name: "How this window works" }));
+    expect(screen.getByRole("region", { name: "Quick guide" })).toBeInTheDocument();
   });
 });

@@ -409,3 +409,38 @@ so a redo keeps its outline. The UI shows any short capitalised "Label: text" po
 label in bold, so there's no schema change.
 **Not covered:** prepared answers are written without a category, so they don't get outlines.
 That would need the question-suggestion step to classify each question.
+
+### D62. A Settings page for answer speed, answer style and the mini window
+Per-user settings live in a `copilot_settings` JSON column on the profile (migration 0007), behind
+`GET/PUT /api/v1/settings`, separate from the profile so a profile save can't wipe them. Unknown
+or invalid stored values fall back to defaults instead of breaking a meeting (`load_settings`).
+- **Answer speed** (`fastest` / `balanced` / `careful`). `balanced` is the server's configured
+  timing (`MEETMIND_COPILOT_TURN_GAP_MS`, now 900 ms instead of 1500, and
+  `MEETMIND_STT_PARTIAL_INTERVAL_MS`, 1500 ms instead of a fixed 2000). `fastest` caps the turn
+  gap at 400 ms, refreshes live captions every second, and starts writing the answer during
+  detection for any turn of 5+ words, not only question-like ones. `careful` waits at least 2 s.
+  The presets move away from the server's values (`app/copilot/tuning.py`), so an operator's
+  tuning still applies. Read when the meeting socket starts.
+- **Answer style**: `script` (the new default) asks for sentences to read out word for word, one
+  per line, with no bullets or labels and symbols spelled out; `points` is the D57 layout.
+  Outlines (D61) still set the order in script mode, but their labels aren't printed.
+- **Mini window**: text size, and whether to show the interviewer's words as they speak. These
+  are display-only and apply at once: the Settings page publishes changes to a shared client
+  store that the meeting screen reads.
+**Trade-off:** `fastest` pays for more discarded generations and now and then answers a statement.
+
+### D63. The UI is told as soon as a turn is being considered
+The copilot emits `copilot_state` `thinking` (with the turn's text) when it starts on a
+non-backchannel turn, and `idle` if that turn ends without an answer or a duplicate pointer.
+Before this, nothing changed on screen between the interviewer finishing and the answer starting,
+which is what made recognition feel late even when it wasn't. The UI shows one status strip in
+the page and the mini window: listening → interviewer talking (with their live words) → question
+heard, writing → read this out loud → ready. The heuristic that skips the turn gap also learned
+contractions ("what's…", "how's…") and polite requests ("I'd like to hear about…"), which used to
+wait out the full gap whenever transcription left off the question mark.
+
+### D64. The mini window is laid out for a first-time user
+Top: the status strip. Middle: "They asked: …", a "Say this" label and the answer in large text,
+one line per sentence. Bottom: labelled buttons with their keys (Answer now, Stop, Shorter,
+Longer) and the lookup box. A short guide (three steps plus the keys) shows the first time and
+stays one click away behind a help button; dismissing it is remembered in `localStorage`.

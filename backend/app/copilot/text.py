@@ -14,6 +14,10 @@ PROMPT_PHRASES = (
     "tell me", "walk me through", "explain", "describe", "talk about", "talk me through",
     "give me an example", "give an example", "what about", "how about", "elaborate",
     "go into", "share", "take me through", "help me understand", "curious",
+    "hear about", "know about", "know more", "learn about", "understand how", "dive into",
+    "let's talk", "let's discuss", "let's go", "i'd like to", "i would like to", "i want to know",
+    "i'd love to", "can you", "could you", "would you", "do you", "have you", "did you",
+    "what's", "how's", "why's", "where's", "who's", "what was", "how did", "why did",
 )  # fmt: skip
 BACKCHANNELS = {
     "ok", "okay", "great", "right", "sure", "thanks", "thank you", "mm hmm", "mhm", "yeah",
@@ -56,7 +60,9 @@ def looks_like_question(text: str) -> bool:
         tokens.pop(0)
     if not tokens:
         return False
-    if tokens[0] in QUESTION_STARTERS and len(tokens) >= 3:
+    # "what's your role" → "what"; contractions start questions too.
+    first = tokens[0].split("'", 1)[0]
+    if first in QUESTION_STARTERS and len(tokens) >= 3:
         return True
     lowered = " ".join(tokens)
     return any(phrase in lowered for phrase in PROMPT_PHRASES)

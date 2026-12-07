@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.copilot.context import CopilotContext
-from app.copilot.prompts import ANSWER_SYSTEM, LOOKUP_SYSTEM, Evidence, Line, answer_prompt
+from app.copilot.prompts import LOOKUP_SYSTEM, Evidence, Line, answer_prompt, answer_system
 from app.copilot.streaming import MetaSplitter
 from app.core.logging import get_logger
 from app.models import KnowledgeSourceType
@@ -114,7 +114,7 @@ class AnswerGenerator:
         splitter = MetaSplitter()
         first_token_ms: int | None = None
         async for chunk in self._llm.stream_text(
-            system=LOOKUP_SYSTEM if lookup else ANSWER_SYSTEM,
+            system=LOOKUP_SYSTEM if lookup else answer_system(context.answer_style),
             prompt=answer_prompt(
                 context, evidence, history, question, length=length, category=category
             ),

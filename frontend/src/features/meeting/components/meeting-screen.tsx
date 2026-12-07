@@ -10,6 +10,7 @@ import { PageHeader } from "@/components/common/load-states";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { useCopilotSettings } from "@/features/settings/store";
 
 import { useMeetingHotkeys } from "../hotkeys";
 import { useMiniWindow } from "../pip";
@@ -17,6 +18,7 @@ import { useLiveMeeting } from "../store";
 import { AnswersPanel } from "./answers-panel";
 import { focusAskInput } from "./ask-box";
 import { Elapsed } from "./elapsed";
+import { LiveStatus } from "./live-status";
 import { MeetingSetup } from "./meeting-setup";
 import { MiniAnswerView } from "./mini-answer-view";
 import { SourceCard } from "./source-card";
@@ -35,6 +37,7 @@ export function MeetingScreen() {
   const inMeeting =
     phase === "live" || phase === "reconnecting" || phase === "stopping";
 
+  const settings = useCopilotSettings();
   const mini = useMiniWindow();
   const { close: closeMini } = mini;
   // The mini window belongs to the meeting: it goes when the meeting does.
@@ -126,7 +129,7 @@ export function MeetingScreen() {
           )}
           {mini.supported && (
             <Button
-              variant="outline"
+              variant={mini.window ? "outline" : "default"}
               onClick={() => (mini.window ? mini.close() : void mini.open())}
               title="A small window that stays on top of your video call"
             >
@@ -160,6 +163,8 @@ export function MeetingScreen() {
         createPortal(
           <MiniAnswerView
             answers={snapshot.answers}
+            transcript={snapshot.transcript}
+            settings={settings}
             reconnecting={phase === "reconnecting"}
             onAnswerNow={answerNow}
             onCancel={cancelAnswer}
@@ -168,6 +173,24 @@ export function MeetingScreen() {
           />,
           mini.window.document.body,
         )}
+
+      {mini.supported && !mini.window && (
+        <Alert>
+          <PictureInPicture2Icon aria-hidden />
+          <AlertTitle>Tip: pop out the answers</AlertTitle>
+          <AlertDescription>
+            Click &ldquo;Pop out answers&rdquo; to get a small window that stays on top of your video call, so you
+            can read answers without switching tabs.
+          </AlertDescription>
+        </Alert>
+      )}
+
+      <LiveStatus
+        answers={snapshot.answers}
+        transcript={snapshot.transcript}
+        reconnecting={phase === "reconnecting"}
+        showLiveWords={settings.show_live_words}
+      />
 
       {/* Answers get the most space; the transcript and sources sit alongside. */}
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
