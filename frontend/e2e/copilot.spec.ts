@@ -68,14 +68,18 @@ test("interviewer question → streamed grounded answer → reviewed afterwards"
         return {
           open: Boolean(doc),
           question: card?.getAttribute("aria-label") ?? null,
+          lookup: doc?.querySelector('[aria-label="Your lookup"] article')?.getAttribute("aria-label") ?? null,
           // Styles were copied: the card is laid out as a grid, not default block layout.
           display: card ? doc!.defaultView!.getComputedStyle(card).display : null,
         };
       });
-    // It shows the newest answer: the lookup just made.
-    await expect
-      .poll(mini)
-      .toEqual({ open: true, question: "Answer to: How is the ledger kept consistent?", display: "grid" });
+    // The spoken answer stays in front; the lookup made after it shows underneath.
+    await expect.poll(mini).toEqual({
+      open: true,
+      question: `Answer to: ${QUESTION}`,
+      lookup: "Answer to: How is the ledger kept consistent?",
+      display: "grid",
+    });
   });
 
   await test.step("end and review", async () => {

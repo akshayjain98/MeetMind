@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { EMPTY_ANSWERS, type AnswerEvent, applyAnswerEvent, mergeAnswers } from "./answers";
+import { EMPTY_ANSWERS, type AnswerEvent, applyAnswerEvent, latestLookup, latestSpoken, mergeAnswers, stoppable } from "./answers";
 import { answer } from "./test-fakes";
 
 
@@ -52,5 +52,24 @@ describe("answers state", () => {
     expect(
       applyAnswerEvent(thinking, { type: "question_duplicate", answer_id: "a1", question: "q" }).thinking,
     ).toBeNull();
+  });
+});
+
+describe("which answer the live controls act on", () => {
+  const spoken = answer({ id: "a1", status: "streaming" });
+  const lookup = answer({ id: "a2", origin: "typed", status: "streaming", created_at: "2026-01-01T00:01:00Z" });
+
+  it("prefers the spoken answer over a lookup typed after it", () => {
+    const state = { ...EMPTY_ANSWERS, items: [spoken, lookup] };
+    expect(latestSpoken(state)?.id).toBe("a1");
+    expect(latestLookup(state)?.id).toBe("a2");
+    expect(stoppable(state)?.id).toBe("a1");
+  });
+
+  it("stops the lookup once the spoken answer is done, and hides an older lookup", () => {
+    const done = { ...spoken, status: "completed" as const };
+    expect(stoppable({ ...EMPTY_ANSWERS, items: [done, lookup] })?.id).toBe("a2");
+    const newer = answer({ id: "a3", created_at: "2026-01-01T00:02:00Z" });
+    expect(latestLookup({ ...EMPTY_ANSWERS, items: [done, lookup, newer] })).toBeUndefined();
   });
 });

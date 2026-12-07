@@ -149,6 +149,43 @@ describe("LiveMeetingController during a meeting", () => {
     expect(second.json[0]).toEqual({ type: "start", sources: ["tab", "microphone"] });
   });
 
+  it("forgets in-progress speech and thinking when the connection drops", async () => {
+    vi.useFakeTimers();
+    const t = setup();
+    const first = await startLive(t);
+    first.serverSend({ type: "speech", source: "tab", speaking: true, utterance_id: "tab-1" });
+    first.serverSend({ type: "transcript_partial", utterance_id: "tab-1", source: "tab", speaker_role: "interviewer", start_ms: 0, text: "So how" });
+    first.serverSend({ type: "copilot_state", state: "thinking", turn: "So how" });
+
+    first.serverClose(1006);
+    expect(t.latest().transcript.partials).toEqual({});
+    expect(t.latest().transcript.speaking.tab).toBe(false);
+    expect(t.latest().answers.thinking).toBeNull();
+  });
+
+  it("closes a reconnect attempt that timed out and ignores its late ready", async () => {
+    vi.useFakeTimers();
+    const t = setup();
+    (await startLive(t)).serverClose(1006);
+
+    await vi.advanceTimersByTimeAsync(500);
+    const slow = t.sockets[1]!;
+    slow.open();
+    await vi.advanceTimersByTimeAsync(10_000); // no ready in time
+    expect(slow.closedWith).not.toBeNull();
+    expect(t.latest().phase).toBe("reconnecting");
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(t.sockets).toHaveLength(3);
+    const next = t.sockets[2]!;
+    next.open();
+    slow.serverSend({ type: "ready" }); // too late, and not this attempt's
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.latest().phase).toBe("reconnecting");
+    next.serverSend({ type: "ready" });
+    await vi.waitFor(() => expect(t.latest().phase).toBe("live"));
+  });
+
   it("re-announces ended sources to the new connection", async () => {
     vi.useFakeTimers();
     const t = setup();

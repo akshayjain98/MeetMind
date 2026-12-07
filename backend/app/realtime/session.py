@@ -32,7 +32,7 @@ from app.realtime.protocol import (
     decode_audio_frame,
     parse_client_message,
 )
-from app.realtime.registry import SessionRegistry
+from app.realtime.registry import HandedOver, SessionRegistry, Superseded
 from app.repositories.meeting import MeetingRepository
 from app.services.meeting import MeetingService
 
@@ -72,6 +72,7 @@ class MeetingSession:
         self._closing = False
         self._ended = False
         self._log = logger.bind(meeting_id=str(meeting_id))
+        self.order = registry.next_order()
 
     async def run(self) -> None:
         await self._ws.accept()
@@ -86,7 +87,14 @@ class MeetingSession:
             start = await self._await_start()
             await self._begin(start)
             claimed = True
-            await self._registry.claim(self._meeting_id, self)
+            try:
+                await self._registry.claim(self._meeting_id, self)
+            except Superseded:
+                # A reconnect that arrived after this one already took over (this attempt was
+                # slow and the client gave up on it): step aside rather than knock it out.
+                self._log.info("meeting_socket_superseded")
+                await self._close(CloseCode.REPLACED, "replaced")
+                return
             stats = asyncio.create_task(self._stats_loop())
             try:
                 await self._receive_loop()
@@ -105,9 +113,41 @@ class MeetingSession:
         finally:
             if claimed:
                 self._registry.release(self._meeting_id, self)
-            for consumer in self._consumers:
-                await self._safely(consumer.on_stop(ended=self._ended))
+            await self._stop_consumers()
             self._log.info("meeting_socket_closed", ended=self._ended)
+
+    async def _stop_consumers(self) -> None:
+        """Stop the consumers, downstream first: the copilot stops before transcription drains,
+        so nothing transcribed after this point starts an answer on this connection.
+
+        If the meeting goes on (a network blip, a reconnect), the turn the copilot hadn't answered
+        yet and whatever transcription still finishes are handed to the meeting's next connection
+        instead of being answered into a closed socket."""
+        if self._ended:
+            self._registry.forget(self._meeting_id)
+        else:
+
+            async def hand_over(segment: Any, speech_ended_at: float | None) -> None:
+                await self._registry.hand_over(self._meeting_id, segment, speech_ended_at)
+
+            for consumer in self._consumers:
+                redirect = getattr(consumer, "hand_over_to", None)
+                if redirect is not None:
+                    redirect(hand_over)
+            for consumer in self._consumers:
+                take = getattr(consumer, "take_unfinished", None)
+                if take is not None:
+                    for segment in take():
+                        await self._safely(hand_over(segment, None))
+        for consumer in reversed(self._consumers):
+            await self._safely(consumer.on_stop(ended=self._ended))
+
+    async def adopt(self, items: list[HandedOver]) -> None:
+        """What an earlier connection to this meeting heard but couldn't answer."""
+        for consumer in self._consumers:
+            handler = getattr(consumer, "adopt", None)
+            if handler is not None:
+                await self._safely(handler(items))
 
     async def replace(self) -> None:
         self._log.info("meeting_socket_replaced")

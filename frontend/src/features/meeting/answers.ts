@@ -59,3 +59,25 @@ export function applyAnswerEvent(state: AnswersState, event: AnswerEvent): Answe
 export function mergeAnswers(state: AnswersState, answers: AnswerRead[]): AnswersState {
   return answers.reduce((s, a) => ({ ...s, items: upsert(s.items, a) }), state);
 }
+
+/**
+ * The answer to read out: the newest one to something the interviewer said. A lookup typed while
+ * it streams runs alongside it and must not push it off the screen.
+ */
+export function latestSpoken(state: AnswersState): AnswerRead | undefined {
+  return state.items.findLast((a) => a.origin !== "typed");
+}
+
+/** The newest typed lookup, if it came after the newest spoken answer. */
+export function latestLookup(state: AnswersState): AnswerRead | undefined {
+  const last = state.items.at(-1);
+  return last?.origin === "typed" ? last : undefined;
+}
+
+/** What Stop/Esc should stop: the spoken answer being written, else a lookup being written. */
+export function stoppable(state: AnswersState): AnswerRead | undefined {
+  return (
+    state.items.findLast((a) => a.status === "streaming" && a.origin !== "typed") ??
+    state.items.findLast((a) => a.status === "streaming")
+  );
+}

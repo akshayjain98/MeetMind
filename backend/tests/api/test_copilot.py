@@ -749,3 +749,52 @@ async def test_answer_now_keeps_the_detected_outline(rig: Rig) -> None:
     await rig.copilot.on_control(ANSWER_NOW)
     await wait_for(lambda: bool(rig.emitted.of("answer_completed")))
     assert "<format>technical" in rig.llm.stream_calls[-1]
+
+
+async def test_nothing_is_answered_after_the_copilot_stops(rig: Rig) -> None:
+    # Ending the meeting stops the copilot first; transcription then drains what was said.
+    await rig.copilot.on_stop(ended=True)
+    await rig.say("How did you build the ledger?")
+    await asyncio.sleep(0.2)
+    assert rig.llm.json_calls == []
+    assert await rig.answers() == []
+
+
+async def test_an_unanswered_turn_is_handed_to_the_next_connection(
+    engine: AsyncEngine, clean_db: None
+) -> None:
+    rig = await make_rig(engine, FakeLLM())
+    rig.copilot._turn_gap_s = 30  # still waiting out the pause when the connection drops
+    trigger = await rig.say("So the ledger design")
+    assert rig.copilot.take_unfinished() == [trigger]
+    await rig.copilot.on_stop(ended=False)
+    assert await rig.answers() == []
+
+    # The next connection loaded it as history, then gets it handed over: answered once,
+    # and not repeated in the history the prompt sees.
+    second = Rig(rig.factory, rig.meeting_id, FakeLLM())
+    await second.copilot.on_start(rig.meeting_id, [AudioSource.TAB])
+    await second.copilot.on_final(trigger)
+    await second.copilot.on_final(trigger)  # delivered twice: still one turn
+    await second.copilot.on_control(ANSWER_NOW)
+    await wait_for(lambda: bool(second.emitted.of("answer_completed")))
+    [answer] = await second.answers()
+    assert answer.question_text == "So the ledger design"
+    assert answer.trigger_segment_id == trigger.id
+    assert second.llm.json_calls[0].count("So the ledger design") == 1
+
+
+async def test_a_turn_still_being_detected_is_handed_over(
+    engine: AsyncEngine, clean_db: None
+) -> None:
+    class SlowDetection(FakeLLM):
+        async def generate_json(self, *, system: str, prompt: str, schema: type[T]) -> T:
+            await asyncio.sleep(0.3)
+            return await super().generate_json(system=system, prompt=prompt, schema=schema)
+
+    rig = await make_rig(engine, SlowDetection())
+    trigger = await rig.say("How did you build the ledger?")
+    await wait_for(lambda: bool(rig.emitted.of("copilot_state")))
+    assert rig.copilot.take_unfinished() == [trigger]
+    await rig.copilot.on_stop(ended=False)
+    assert await rig.answers() == []

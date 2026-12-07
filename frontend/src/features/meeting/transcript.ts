@@ -74,6 +74,14 @@ export function applyTranscriptEvent(state: TranscriptState, event: TranscriptEv
   }
 }
 
+/**
+ * The connection dropped: in-progress speech belonged to it. Those utterances come back as finals
+ * (or not at all), so drop their partials and the "speaking" flags rather than leave them stuck.
+ */
+export function dropLiveSpeech(state: TranscriptState): TranscriptState {
+  return { ...state, partials: {}, speaking: { microphone: false, tab: false } };
+}
+
 /** Add segments, de-duplicated by id, keeping time order. */
 export function mergeFinals(state: TranscriptState, segments: TranscriptSegment[]): TranscriptState {
   const byId = new Map(state.finals.map((s) => [s.id, s]));

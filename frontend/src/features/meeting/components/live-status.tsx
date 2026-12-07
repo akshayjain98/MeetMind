@@ -5,7 +5,7 @@ import type { ComponentType } from "react";
 
 import { cn } from "@/lib/utils";
 
-import type { AnswersState } from "../answers";
+import { type AnswersState, latestSpoken } from "../answers";
 import type { TranscriptState } from "../transcript";
 
 export type LiveStep = "reconnecting" | "listening" | "hearing" | "thinking" | "speak" | "ready";
@@ -21,13 +21,13 @@ export interface LiveStatusView {
  * listening → hearing the question → writing the answer → read it out.
  */
 export function liveStatus(answers: AnswersState, transcript: TranscriptState, reconnecting: boolean): LiveStatusView {
-  const latest = answers.items.at(-1);
-  const spoken = latest && latest.origin !== "typed";
+  // Typed lookups aren't read out, so they never change the step.
+  const spoken = latestSpoken(answers);
   if (reconnecting) {
     return { step: "reconnecting", title: "Reconnecting…", hint: "Hold on, answers resume in a moment." };
   }
-  if (spoken && latest.status === "streaming") {
-    return latest.answer_text
+  if (spoken?.status === "streaming") {
+    return spoken.answer_text
       ? { step: "speak", title: "Start reading this out loud", hint: "The rest is still being written." }
       : { step: "thinking", title: "Writing your answer…", hint: "Say the line below to buy a second." };
   }
@@ -37,7 +37,7 @@ export function liveStatus(answers: AnswersState, transcript: TranscriptState, r
   if (transcript.speaking.tab) {
     return { step: "hearing", title: "Interviewer is talking…", hint: "Your answer starts when they pause." };
   }
-  if (spoken && latest.status === "completed") {
+  if (spoken?.status === "completed") {
     return { step: "ready", title: "Answer ready: read it out loud", hint: "Listening for the next question." };
   }
   return {

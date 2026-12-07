@@ -12,6 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useCopilotSettings } from "@/features/settings/store";
 
+import { latestSpoken, stoppable } from "../answers";
 import { useMeetingHotkeys } from "../hotkeys";
 import { useMiniWindow } from "../pip";
 import { useLiveMeeting } from "../store";
@@ -45,17 +46,18 @@ export function MeetingScreen() {
     if (!inMeeting) closeMini();
   }, [inMeeting, closeMini]);
 
-  const latest = snapshot.answers.items.at(-1);
+  const spoken = latestSpoken(snapshot.answers);
+  const toStop = stoppable(snapshot.answers);
   useMeetingHotkeys(
     phase === "live",
     {
       answerNow,
       stop: () => {
-        if (latest?.status === "streaming") cancelAnswer(latest.id);
+        if (toStop) cancelAnswer(toStop.id);
       },
       redo: (length) => {
         // A lookup has no spoken length to change.
-        if (latest && latest.origin !== "typed") redoAnswer(latest.id, length);
+        if (spoken && spoken.status !== "streaming") redoAnswer(spoken.id, length);
       },
       focusAsk: focusAskInput,
     },

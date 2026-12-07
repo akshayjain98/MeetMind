@@ -9,7 +9,7 @@ import { SILENCE_DBFS } from "./audio/dsp";
 import { type AudioSourceName, encodeAudioFrame } from "./audio/frame";
 import type { AudioPipeline, PipelineFactory } from "./audio/pipeline";
 import type { MeetingRead, MeetingsApi, TranscriptSegment } from "./api";
-import { type TranscriptState, EMPTY_TRANSCRIPT, applyTranscriptEvent, mergeFinals } from "./transcript";
+import { type TranscriptState, EMPTY_TRANSCRIPT, applyTranscriptEvent, dropLiveSpeech, mergeFinals } from "./transcript";
 import { type AnswerEvent, type AnswersState, EMPTY_ANSWERS, applyAnswerEvent, mergeAnswers } from "./answers";
 
 export type RedoLength = "shorter" | "longer";
@@ -321,12 +321,21 @@ export class LiveMeetingController {
     );
 
     socket.onopen = () => socket.send(JSON.stringify({ type: "start", sources }));
-    socket.onmessage = (event) => this.onMessage(event);
+    // A socket we gave up on (timed out) may still deliver a late "ready": ignore it.
+    socket.onmessage = (event) => {
+      if (socket === this.socket) this.onMessage(event);
+    };
     socket.onclose = (event) => this.onClose(socket, event);
     socket.onerror = () => undefined; // onclose follows with the details
 
     try {
       await ready;
+    } catch (err) {
+      // Close it, so the server ends that session instead of letting it start late and
+      // compete with the next attempt.
+      if (this.socket === socket) this.socket = null;
+      socket.close();
+      throw err;
     } finally {
       clearTimeout(timeout);
       this.pendingReady = null;
@@ -398,6 +407,12 @@ export class LiveMeetingController {
       return;
     }
     if (this.snapshot.phase === "stopping" || this.snapshot.phase === "ended") return;
+
+    // Whatever was in progress belonged to this connection; the next one reports afresh.
+    this.update({
+      transcript: dropLiveSpeech(this.snapshot.transcript),
+      answers: { ...this.snapshot.answers, thinking: null },
+    });
 
     if (event.code in TERMINAL) {
       const message = TERMINAL[event.code];

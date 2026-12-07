@@ -444,3 +444,24 @@ Top: the status strip. Middle: "They asked: …", a "Say this" label and the ans
 one line per sentence. Bottom: labelled buttons with their keys (Answer now, Stop, Shorter,
 Longer) and the lookup box. A short guide (three steps plus the keys) shows the first time and
 stays one click away behind a help button; dismissing it is remembered in `localStorage`.
+
+### D65. Reconnects carry the unanswered turn over; the spoken answer stays in front
+- **Hand-over.** A connection can close while the meeting goes on, for example after a network
+  blip. When it does, the copilot stops first and gives back the interviewer turn it hadn't
+  answered yet: the turn still waiting out its pause, or still in detection. Transcription then
+  drains, and its last finals go the same way. All of it goes to `SessionRegistry.hand_over`.
+  If a connection is live, it adopts the turn at once. Otherwise the turn waits up to 60 s for
+  the next connection to claim the meeting. Before this, the old copilot answered into a closed
+  socket, and the new one never heard the question. A segment the new copilot already loaded as
+  history is taken as a turn instead, and isn't repeated in the history.
+- **Stop order.** Consumers stop downstream first. Ending a meeting stops the copilot before
+  transcription drains, so the drain no longer starts paid answers on an ended meeting.
+- **Older connections lose.** The registry numbers connections as they arrive. A slow attempt
+  the client gave up on can finish starting after its replacement. When it does, it closes
+  itself (4409) instead of taking the meeting over. On the client, a timed-out attempt closes
+  its socket, and late messages from any socket that isn't current are ignored.
+- **Client state on a drop.** Partials, "speaking" flags and `thinking` belonged to the old
+  connection and are cleared, so the status strip can't stay stuck on "writing…".
+- **Which answer the live controls act on.** The mini window, the status strip and the hotkeys
+  follow the newest spoken answer. A lookup typed during it shows underneath and never pushes it
+  away. Stop targets the spoken answer while it is being written, then the lookup.

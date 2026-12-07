@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { DEFAULT_SETTINGS, type CopilotSettings } from "@/features/settings/api";
 import { cn } from "@/lib/utils";
 
-import type { AnswersState } from "../answers";
+import { type AnswersState, latestLookup, latestSpoken, stoppable } from "../answers";
 import { fillerFor, splitAnswer } from "../answer-format";
 import type { AnswerRead } from "../api";
 import type { RedoLength } from "../controller";
@@ -51,11 +51,15 @@ export function MiniAnswerView({
   onRedo,
   onAsk,
 }: MiniAnswerViewProps) {
-  const latest = answers.items.at(-1);
-  const flash = latest && answers.highlightedId === latest.id;
+  // The spoken answer stays the main one; a lookup typed meanwhile shows underneath it.
+  const spoken = latestSpoken(answers);
+  const lookup = latestLookup(answers);
+  const main = spoken ?? lookup;
+  const aside = spoken ? lookup : undefined;
+  const flash = main && answers.highlightedId === main.id;
   const [guideOpen, setGuideOpen] = useState(() => !guideSeen());
-  const streaming = latest?.status === "streaming";
-  const canRedo = latest && !streaming && latest.origin !== "typed";
+  const toStop = stoppable(answers);
+  const canRedo = spoken && spoken.status !== "streaming";
 
   function closeGuide() {
     setGuideOpen(false);
@@ -90,14 +94,21 @@ export function MiniAnswerView({
       {guideOpen && <QuickGuide onClose={closeGuide} />}
 
       <div className="min-h-0 flex-1 overflow-y-auto" aria-live="polite">
-        {latest ? (
-          <MiniAnswer
-            // Re-key on a repeated question so the flash animation replays.
-            key={flash ? `${latest.id}-${answers.highlightSeq}` : latest.id}
-            answer={latest}
-            size={settings.mini_text_size}
-            highlighted={Boolean(flash)}
-          />
+        {main ? (
+          <div className="grid gap-3">
+            <MiniAnswer
+              // Re-key on a repeated question so the flash animation replays.
+              key={flash ? `${main.id}-${answers.highlightSeq}` : main.id}
+              answer={main}
+              size={settings.mini_text_size}
+              highlighted={Boolean(flash)}
+            />
+            {aside && (
+              <section className="bg-muted/60 rounded-lg border p-2" aria-label="Your lookup">
+                <MiniAnswer key={aside.id} answer={aside} size="normal" highlighted={false} />
+              </section>
+            )}
+          </div>
         ) : (
           <p className="text-muted-foreground p-1 text-sm">Suggested answers appear here, ready to read out loud.</p>
         )}
@@ -113,8 +124,8 @@ export function MiniAnswerView({
           >
             <ZapIcon aria-hidden /> Answer now <Kbd>A</Kbd>
           </Button>
-          {latest && streaming && (
-            <Button variant="outline" size="sm" onClick={() => onCancel(latest.id)} aria-keyshortcuts="Escape">
+          {toStop && (
+            <Button variant="outline" size="sm" onClick={() => onCancel(toStop.id)} aria-keyshortcuts="Escape">
               <SquareIcon aria-hidden /> Stop <Kbd>Esc</Kbd>
             </Button>
           )}
@@ -123,12 +134,12 @@ export function MiniAnswerView({
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => onRedo(latest.id, "shorter")}
+                onClick={() => onRedo(spoken.id, "shorter")}
                 aria-keyshortcuts="S"
               >
                 <MinusIcon aria-hidden /> Shorter <Kbd>S</Kbd>
               </Button>
-              <Button variant="outline" size="sm" onClick={() => onRedo(latest.id, "longer")} aria-keyshortcuts="L">
+              <Button variant="outline" size="sm" onClick={() => onRedo(spoken.id, "longer")} aria-keyshortcuts="L">
                 <PlusIcon aria-hidden /> Longer <Kbd>L</Kbd>
               </Button>
             </>

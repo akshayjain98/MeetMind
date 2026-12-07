@@ -126,6 +126,34 @@ describe("MiniAnswerView", () => {
     expect(onRedo).toHaveBeenCalledWith("a2", "shorter");
   });
 
+  it("keeps the spoken answer in front when a lookup is typed after it", async () => {
+    const onCancel = vi.fn();
+    const onRedo = vi.fn();
+    const answers = {
+      ...EMPTY_ANSWERS,
+      items: [
+        answer({ id: "a1", status: "completed", question_text: "Why Kafka?", answer_text: "We needed replay." }),
+        answer({
+          id: "a2",
+          origin: "typed",
+          question_text: "p99 latency?",
+          created_at: "2026-01-01T00:01:00Z",
+          answer_text: "40 ms",
+        }),
+      ],
+    };
+    render(
+      <MiniAnswerView answers={answers} reconnecting={false} onAnswerNow={vi.fn()} onCancel={onCancel} onRedo={onRedo} onAsk={vi.fn()} />,
+    );
+    expect(screen.getByText("We needed replay.")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Your lookup" })).toHaveTextContent("40 ms");
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /Stop/ })); // the lookup is the one still writing
+    await user.click(screen.getByRole("button", { name: /Shorter/ })); // always the spoken answer
+    expect(onCancel).toHaveBeenCalledWith("a2");
+    expect(onRedo).toHaveBeenCalledWith("a1", "shorter");
+  });
+
   it("waits for the first answer, and shows reconnecting", () => {
     render(<MiniAnswerView answers={EMPTY_ANSWERS} reconnecting onAnswerNow={vi.fn()} onCancel={vi.fn()} onRedo={vi.fn()} onAsk={vi.fn()} />);
     expect(screen.getByText(/Suggested answers appear here/)).toBeInTheDocument();

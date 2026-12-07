@@ -31,6 +31,17 @@ describe("liveStatus", () => {
     const lookup = { ...EMPTY_ANSWERS, items: [answer({ origin: "typed", answer_text: "40 ms" })] };
     expect(liveStatus(lookup, EMPTY_TRANSCRIPT, false).step).toBe("listening");
   });
+
+  it("keeps following the spoken answer when a lookup is typed during it", () => {
+    const both = {
+      ...EMPTY_ANSWERS,
+      items: [
+        answer({ id: "a1", answer_text: "We sharded it." }),
+        answer({ id: "a2", origin: "typed", created_at: "2026-01-01T00:01:00Z", answer_text: "40 ms" }),
+      ],
+    };
+    expect(liveStatus(both, EMPTY_TRANSCRIPT, false).step).toBe("speak");
+  });
 });
 
 describe("LiveStatus", () => {

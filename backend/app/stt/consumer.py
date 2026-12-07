@@ -5,7 +5,7 @@ import dataclasses
 import functools
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -18,6 +18,7 @@ from app.core.logging import get_logger
 from app.models import AudioSource, Meeting, Project, SpeakerRole, TranscriptSegment, UserProfile
 from app.realtime.audio import EmitFn
 from app.realtime.protocol import AudioFrame, SourceState
+from app.realtime.registry import HandedOver
 from app.schemas.settings import load_settings
 from app.stt.base import Transcriber, Transcript, TranscriptionError, TranscriptionHints
 from app.stt.segmenter import (
@@ -34,9 +35,12 @@ logger = get_logger(__name__)
 
 
 def _call_on_final(
-    listener: "TranscriptListener", *, segment: TranscriptSegment, speech_ended_at: float
+    listener: "TranscriptListener", *, segment: TranscriptSegment, speech_ended_at: float | None
 ) -> Awaitable[None]:
     return listener.on_final(segment, speech_ended_at=speech_ended_at)
+
+
+HandOverFn = Callable[[TranscriptSegment, float | None], Awaitable[None]]
 
 
 class TranscriptListener(Protocol):
@@ -95,6 +99,9 @@ class TranscriptionConsumer:
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._listener = listener
+        # Set when the connection closes but the meeting goes on: finals still being transcribed
+        # go to the meeting's next connection instead of this one's (stopped) listener.
+        self._handover: HandOverFn | None = None
         self._meeting_id = meeting_id
         self._emit = emit
         self._transcriber = transcriber
@@ -123,6 +130,27 @@ class TranscriptionConsumer:
             self._queues[source] = asyncio.Queue()
             self._workers[source] = asyncio.create_task(
                 self._final_worker(source), name=f"stt-final-{source.value}"
+            )
+
+    def hand_over_to(self, callback: "HandOverFn") -> None:
+        self._handover = callback
+
+    async def adopt(self, items: Sequence[HandedOver]) -> None:
+        """Finals an earlier connection to this meeting finished after it closed: show them and
+        let the listener (the copilot) act on them, as if heard here."""
+        for item in items:
+            segment = item.segment
+            await self._emit(
+                {
+                    "type": "transcript_final",
+                    "utterance_id": f"handover-{segment.id}",
+                    "segment": segment_payload(segment),
+                }
+            )
+            await self._notify(
+                functools.partial(
+                    _call_on_final, segment=segment, speech_ended_at=item.speech_ended_at
+                )
             )
 
     async def on_audio(self, frame: AudioFrame) -> None:
@@ -287,9 +315,15 @@ class TranscriptionConsumer:
                     "segment": segment_payload(segment),
                 }
             )
-            await self._notify(
-                functools.partial(_call_on_final, segment=segment, speech_ended_at=ended_at)
-            )
+            if self._handover is not None:
+                try:
+                    await self._handover(segment, ended_at)
+                except Exception:
+                    self._log.exception("transcript_handover_failed")
+            else:
+                await self._notify(
+                    functools.partial(_call_on_final, segment=segment, speech_ended_at=ended_at)
+                )
 
     async def _persist(
         self, source: AudioSource, event: UtteranceEnded, text: str, language: str | None

@@ -3,7 +3,7 @@ import pytest
 from app.models import AudioSource
 from app.realtime.audio import SILENCE_DBFS, SourceTracker, TokenBucket, rms_dbfs
 from app.realtime.protocol import AudioFrame, CloseCode, ProtocolError
-from app.realtime.registry import SessionRegistry
+from app.realtime.registry import HandedOver, SessionRegistry, Superseded
 from tests.realtime.audio_fixtures import FRAME_SAMPLES, tone
 
 
@@ -75,9 +75,16 @@ def test_tracker_allows_realtime_indefinitely() -> None:
 
 
 class FakeSession:
+    _orders = iter(range(1, 1_000))
+
     def __init__(self) -> None:
+        self.order = next(self._orders)
         self.replaced = False
         self.ended = False
+        self.adopted: list[HandedOver] = []
+
+    async def adopt(self, items: list[HandedOver]) -> None:
+        self.adopted.extend(items)
 
     async def replace(self) -> None:
         self.replaced = True
@@ -101,3 +108,47 @@ async def test_registry_replaces_previous_session() -> None:
     registry.release(meeting, second)
     assert not registry.is_active(meeting)
     await registry.end(meeting)  # no session: no-op
+
+
+async def test_registry_keeps_the_newer_connection_when_an_older_one_claims_late() -> None:
+    import uuid
+
+    registry, meeting = SessionRegistry(), uuid.uuid4()
+    slow, fresh = FakeSession(), FakeSession()  # slow arrived first but finished starting last
+    await registry.claim(meeting, fresh)
+    with pytest.raises(Superseded):
+        await registry.claim(meeting, slow)
+    assert not fresh.replaced
+    await registry.end(meeting)
+    assert fresh.ended
+
+
+async def test_registry_hands_unanswered_turns_to_the_next_connection() -> None:
+    import uuid
+
+    clock = Clock()
+    registry, meeting = SessionRegistry(clock=clock), uuid.uuid4()
+    # Nobody connected: kept until someone does.
+    await registry.hand_over(meeting, "q1", 5.0)
+    nxt = FakeSession()
+    await registry.claim(meeting, nxt)
+    assert [(h.segment, h.speech_ended_at) for h in nxt.adopted] == [("q1", 5.0)]
+    # A connection is live: delivered straight away.
+    await registry.hand_over(meeting, "q2")
+    assert [h.segment for h in nxt.adopted] == ["q1", "q2"]
+
+    # Too old by the time anyone comes back: dropped.
+    registry.release(meeting, nxt)
+    await registry.hand_over(meeting, "stale")
+    clock.now += SessionRegistry.HANDOVER_MAX_AGE_S + 1
+    late = FakeSession()
+    await registry.claim(meeting, late)
+    assert late.adopted == []
+
+    # The meeting ended: nothing carried over.
+    registry.release(meeting, late)
+    await registry.hand_over(meeting, "q3")
+    registry.forget(meeting)
+    last = FakeSession()
+    await registry.claim(meeting, last)
+    assert last.adopted == []

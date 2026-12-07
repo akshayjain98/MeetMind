@@ -288,3 +288,77 @@ def _insert_foreign_meeting() -> str:
         return str(meeting_id)
 
     return asyncio.run(insert())
+
+
+class Downstream(RecordingConsumer):
+    """Stands in for the copilot: has an unanswered turn when the connection closes."""
+
+    def __init__(self, log: list[str], unfinished: list[str]) -> None:
+        super().__init__()
+        self.log = log
+        self.unfinished = unfinished
+        self.adopted: list[Any] = []
+
+    def take_unfinished(self) -> list[str]:
+        taken, self.unfinished = self.unfinished, []
+        return taken
+
+    async def adopt(self, items: list[Any]) -> None:
+        self.adopted.extend(item.segment for item in items)
+
+    async def on_stop(self, *, ended: bool) -> None:
+        self.log.append("downstream")
+        await super().on_stop(ended=ended)
+
+
+class Upstream(RecordingConsumer):
+    """Stands in for transcription."""
+
+    def __init__(self, log: list[str]) -> None:
+        super().__init__()
+        self.log = log
+
+    async def on_stop(self, *, ended: bool) -> None:
+        self.log.append("upstream")
+        await super().on_stop(ended=ended)
+
+
+def test_an_unanswered_turn_survives_a_reconnect(
+    app: FastAPI, http: TestClient, meeting_id: str
+) -> None:
+    log: list[str] = []
+    made: list[Downstream] = []
+
+    def factory(mid: uuid.UUID, emit: Any) -> list[Any]:
+        downstream = Downstream(log, ["the question"] if not made else [])
+        made.append(downstream)
+        return [Upstream(log), downstream]
+
+    app.state.audio_consumer_factory = factory
+    with connect(http, meeting_id) as ws:
+        start(ws)
+    _wait_for(lambda: log == ["downstream", "upstream"])  # the copilot stops first
+    with connect(http, meeting_id) as ws:
+        start(ws)
+        _wait_for(lambda: made[1].adopted == ["the question"])
+
+
+def test_a_stale_connection_does_not_take_over(
+    app: FastAPI, http: TestClient, meeting_id: str, consumer: RecordingConsumer
+) -> None:
+    from app.realtime.registry import SessionRegistry
+
+    registry: SessionRegistry = app.state.session_registry
+    real_next = registry.next_order
+    # This connection looks older than the one already holding the meeting.
+    with connect(http, meeting_id) as fresh:
+        start(fresh)
+        registry.next_order = lambda: 0  # type: ignore[method-assign]
+        try:
+            with connect(http, meeting_id) as stale:
+                start(stale)
+                expect_close(stale, 4409)
+        finally:
+            registry.next_order = real_next  # type: ignore[method-assign]
+        fresh.send_json({"type": "ping"})
+        assert next_event(fresh, "pong")

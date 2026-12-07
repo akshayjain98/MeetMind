@@ -201,6 +201,11 @@ class Copilot:
         self._last_turn: _Turn | None = None
         self._asked: dict[uuid.UUID, _Asked] = {}
         self._lookups: dict[uuid.UUID, asyncio.Task[None]] = {}
+        # Stopped (connection closing): nothing more starts. See take_unfinished.
+        self._stopped = False
+        self._settling: list[TranscriptSegment] = []  # the turn being detected, not answered yet
+        self._seen_ids: set[uuid.UUID] = set()  # segments already taken as turns
+        self._loaded_ids: set[uuid.UUID] = set()  # segments loaded into history at start
         self._log = logger.bind(meeting_id=str(meeting_id))
 
     async def on_start(self, meeting_id: uuid.UUID, sources: list[AudioSource]) -> None:
@@ -244,6 +249,7 @@ class Copilot:
                 )
             ).all()
             self._history = [_line(s) for s in reversed(segments)]
+            self._loaded_ids = {s.id for s in segments}
             answers = (
                 await db.scalars(
                     select(AIAnswer)
@@ -404,7 +410,16 @@ class Copilot:
         style = self._context.style if self._context else {}
         return str(style.get("answer_length") or DEFAULT_LENGTH)
 
+    def take_unfinished(self) -> list[TranscriptSegment]:
+        """The connection is closing but the meeting goes on: stop, and give back the
+        interviewer's turn that hasn't been answered yet, for the next connection to answer."""
+        self._stopped = True
+        segments = [*self._settling, *self._pending]
+        self._settling, self._pending = [], []
+        return segments
+
     async def on_stop(self, *, ended: bool) -> None:
+        self._stopped = True
         if self._gap_task is not None:
             self._gap_task.cancel()
         if self._active is not None:
@@ -417,7 +432,7 @@ class Copilot:
             await asyncio.wait(tasks, timeout=10)
 
     async def on_speech(self, source: AudioSource, speaking: bool) -> None:
-        if source != AudioSource.TAB:
+        if self._stopped or source != AudioSource.TAB:
             return
         if speaking:
             # The interviewer is still talking: wait for the rest of the turn.
@@ -430,6 +445,18 @@ class Copilot:
     async def on_final(
         self, segment: TranscriptSegment, *, speech_ended_at: float | None = None
     ) -> None:
+        if self._stopped or segment.id in self._seen_ids:
+            return
+        self._seen_ids.add(segment.id)
+        if segment.id in self._loaded_ids:
+            # Handed over from an earlier connection after this one loaded it as history: it
+            # arrives as a turn now, so don't keep it twice.
+            self._loaded_ids.discard(segment.id)
+            line = _line(segment)
+            for i in range(len(self._history) - 1, -1, -1):
+                if self._history[i] == line:
+                    del self._history[i]
+                    break
         if segment.speaker_role != SpeakerRole.INTERVIEWER:
             self._history.append(_line(segment))
             return
@@ -456,7 +483,7 @@ class Copilot:
         async with self._turn_lock:
             segments, self._pending = self._pending, []
             speech_ended_at, self._pending_ended_at = self._pending_ended_at, None
-            if not segments or self._context is None:
+            if not segments or self._context is None or self._stopped:
                 return
             turn = " ".join(s.text for s in segments)
             history = self._history[-self.HISTORY_LINES :]
@@ -470,11 +497,13 @@ class Copilot:
                 # until the answer starts, this is the only sign the copilot is on it.
                 await self._emit({"type": "copilot_state", "state": "thinking", "turn": turn})
             handled = False  # an answer (or a pointer to an earlier one) went out
+            self._settling = segments
             try:
                 handled = await self._settle_turn(
                     segments, turn, history, backchannel, speech_ended_at, force=force
                 )
             finally:
+                self._settling = []
                 if not backchannel and not handled:
                     await self._emit({"type": "copilot_state", "state": "idle"})
 
@@ -552,6 +581,8 @@ class Copilot:
             since_speech_end_ms=_elapsed_ms(self._clock(), speech_ended_at),
         )
 
+        if self._stopped:
+            return False  # handed over to the next connection (take_unfinished)
         duplicate = None if force else self._find_duplicate(question)
         if duplicate is not None:
             if speculation is not None:
