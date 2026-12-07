@@ -199,9 +199,10 @@ export function MeetingScreen() {
         <AnswersPanel
           answers={snapshot.answers}
           onCancel={cancelAnswer}
-          onAnswerNow={phase === "live" ? answerNow : undefined}
+          onAnswerNow={phase === "live" || phase === "reconnecting" ? answerNow : undefined}
           onRedo={phase === "live" ? redoAnswer : undefined}
-          onAsk={phase === "live" ? ask : undefined}
+          onAsk={phase === "live" || phase === "reconnecting" ? ask : undefined}
+          offline={phase === "reconnecting"}
         />
 
         <div className="grid content-start gap-4">

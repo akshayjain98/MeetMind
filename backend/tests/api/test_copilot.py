@@ -602,7 +602,9 @@ async def test_redo_of_an_unknown_answer_does_nothing(rig: Rig) -> None:
 PREPARED_TEXT = "We used double-entry bookkeeping.\n- every movement is two rows"
 
 
-async def prepared_rig(engine: AsyncEngine) -> tuple[Rig, uuid.UUID]:
+async def prepared_rig(
+    engine: AsyncEngine, *, answer_style: str | None = "script", edited: bool = False
+) -> tuple[Rig, uuid.UUID]:
     embedder = HashingEmbeddingProvider(256)
     rig = await make_rig(engine, FakeLLM(), embedder=embedder)
     question = "How does the ledger keep balances correct?"
@@ -618,6 +620,8 @@ async def prepared_rig(engine: AsyncEngine) -> tuple[Rig, uuid.UUID]:
             origin=PreparedOrigin.MANUAL,
             embedding=await embedder.embed_query(question),
             embedding_model=embedder.model_id,
+            answer_style=answer_style,
+            edited=edited,
         )
         db.add(prepared)
         await db.commit()
@@ -798,3 +802,38 @@ async def test_a_turn_still_being_detected_is_handed_over(
     assert rig.copilot.take_unfinished() == [trigger]
     await rig.copilot.on_stop(ended=False)
     assert await rig.answers() == []
+
+
+async def test_answer_now_is_kept_while_an_earlier_turn_is_still_being_handled(
+    engine: AsyncEngine, clean_db: None
+) -> None:
+    rig = await make_rig(engine, FakeLLM())
+    rig.copilot._turn_gap_s = 0.05
+    async with rig.copilot._turn_lock:  # an earlier turn is still in detection
+        await rig.say("Your ledger architecture sounds interesting")  # a statement
+        await asyncio.sleep(0.1)  # its pause is over: that task now waits for the lock too
+        await rig.copilot.on_control(ANSWER_NOW)
+        await asyncio.sleep(0.05)
+    await wait_for(lambda: bool(rig.emitted.of("answer_completed")))
+    [answer] = await rig.answers()
+    assert answer.question_text == "Your ledger architecture sounds interesting"
+
+
+async def test_a_prepared_answer_in_the_other_style_is_not_served(
+    engine: AsyncEngine, clean_db: None
+) -> None:
+    rig, _ = await prepared_rig(engine, answer_style="points")  # the user reads aloud (script)
+    await rig.say("How does the ledger keep balances correct?")
+    await wait_for(lambda: bool(rig.emitted.of("answer_completed")))
+    [answer] = await rig.answers()
+    assert answer.prepared_answer_id is None and answer.answer_text != PREPARED_TEXT
+
+
+async def test_a_prepared_answer_the_user_wrote_is_served_in_any_style(
+    engine: AsyncEngine, clean_db: None
+) -> None:
+    rig, prepared_id = await prepared_rig(engine, answer_style=None, edited=True)
+    await rig.say("How does the ledger keep balances correct?")
+    await wait_for(lambda: bool(rig.emitted.of("answer_completed")))
+    [answer] = await rig.answers()
+    assert answer.prepared_answer_id == prepared_id

@@ -360,6 +360,72 @@
         "title": "CopilotSettings",
         "type": "object"
       },
+      "CopilotSettingsUpdate": {
+        "additionalProperties": false,
+        "description": "Only the settings to change. Each change is saved on its own, so two quick changes made\non the Settings page can't undo each other.",
+        "properties": {
+          "answer_speed": {
+            "anyOf": [
+              {
+                "enum": [
+                  "fastest",
+                  "balanced",
+                  "careful"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer Speed"
+          },
+          "answer_style": {
+            "anyOf": [
+              {
+                "enum": [
+                  "script",
+                  "points"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer Style"
+          },
+          "mini_text_size": {
+            "anyOf": [
+              {
+                "enum": [
+                  "normal",
+                  "large",
+                  "huge"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mini Text Size"
+          },
+          "show_live_words": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Show Live Words"
+          }
+        },
+        "title": "CopilotSettingsUpdate",
+        "type": "object"
+      },
       "DocumentRead": {
         "properties": {
           "chunk_count": {
@@ -4044,13 +4110,14 @@
           "settings"
         ]
       },
-      "put": {
-        "operationId": "save_settings_api_v1_settings_put",
+      "patch": {
+        "description": "Change the settings given; the rest keep their saved values.",
+        "operationId": "save_settings_api_v1_settings_patch",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CopilotSettings"
+                "$ref": "#/components/schemas/CopilotSettingsUpdate"
               }
             }
           },

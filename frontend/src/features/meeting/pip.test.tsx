@@ -158,6 +158,9 @@ describe("MiniAnswerView", () => {
     render(<MiniAnswerView answers={EMPTY_ANSWERS} reconnecting onAnswerNow={vi.fn()} onCancel={vi.fn()} onRedo={vi.fn()} onAsk={vi.fn()} />);
     expect(screen.getByText(/Suggested answers appear here/)).toBeInTheDocument();
     expect(screen.getByText("Reconnecting…")).toBeInTheDocument();
+    // Nothing can be sent meanwhile, so nothing pretends to be.
+    expect(screen.getByRole("button", { name: /Answer now/ })).toBeDisabled();
+    expect(screen.getByRole("textbox", { name: "Look something up in your notes" })).toBeDisabled();
   });
 
   it("lays out a read-aloud answer one sentence per line, at the chosen size", () => {

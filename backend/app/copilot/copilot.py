@@ -205,6 +205,7 @@ class Copilot:
         self._stopped = False
         self._settling: list[TranscriptSegment] = []  # the turn being detected, not answered yet
         self._seen_ids: set[uuid.UUID] = set()  # segments already taken as turns
+        self._force_pending = False  # "Answer now" was pressed for the pending turn
         self._loaded_ids: set[uuid.UUID] = set()  # segments loaded into history at start
         self._log = logger.bind(meeting_id=str(meeting_id))
 
@@ -330,6 +331,9 @@ class Copilot:
             # A trailing "okay, great" isn't what the user wants answered: settle it as usual,
             # then answer the turn before it.
             force = not is_backchannel(" ".join(seg.text for seg in self._pending))
+            # If an earlier turn holds the lock, the pause's own task may take these segments
+            # before this call does: the flag makes whichever call takes them answer them.
+            self._force_pending = self._force_pending or force
             await self._process_turn(force=force)
             if force:
                 return
@@ -483,6 +487,8 @@ class Copilot:
         async with self._turn_lock:
             segments, self._pending = self._pending, []
             speech_ended_at, self._pending_ended_at = self._pending_ended_at, None
+            if segments:
+                force, self._force_pending = force or self._force_pending, False
             if not segments or self._context is None or self._stopped:
                 return
             turn = " ".join(s.text for s in segments)
@@ -657,7 +663,12 @@ class Copilot:
     async def _lookup_prepared(self, text: str) -> PreparedHit | None:
         if self._match_prepared is None or self._context is None:
             return None
-        return await self._match_prepared(self._context.project_id, text)
+        hit = await self._match_prepared(self._context.project_id, text)
+        if hit is not None and not hit.edited and hit.answer_style != self._context.answer_style:
+            # Written in the other style (the user switched; it's being rewritten): generate.
+            self._log.info("prepared_style_mismatch", prepared_id=str(hit.id))
+            return None
+        return hit
 
     async def _reuse_prepared(
         self,

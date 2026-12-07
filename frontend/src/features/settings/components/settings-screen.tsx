@@ -1,7 +1,7 @@
 "use client";
 
 import { GaugeIcon, MessageSquareTextIcon, PictureInPicture2Icon, ZapIcon } from "lucide-react";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { LoadError, LoadingBlock, PageHeader } from "@/components/common/load-states";
@@ -97,20 +97,29 @@ export function SettingsScreen({ api: injected }: { api?: SettingsApi }) {
 
 function SettingsForm({ initial, api }: { initial: CopilotSettings; api: SettingsApi }) {
   const [settings, setSettings] = useState(initial);
+  // Saves go out one at a time, each with only the setting that changed, so quick changes can't
+  // overtake or undo each other. The page shows what the server confirmed plus the changes
+  // still on their way; a failed one is dropped and that setting goes back.
+  const confirmed = useRef(initial);
+  const unsaved = useRef<Partial<CopilotSettings>[]>([]);
+  const saving = useRef<Promise<void>>(Promise.resolve());
+  const shown = () => Object.assign({}, confirmed.current, ...unsaved.current) as CopilotSettings;
 
-  async function change(patch: Partial<CopilotSettings>) {
-    const previous = settings;
-    const next = { ...settings, ...patch };
-    setSettings(next); // show the choice at once; undo if the save fails
-    try {
-      const saved = await api.update(next);
-      setSettings(saved);
-      publishSettings(saved);
-      toast.success("Saved");
-    } catch (err) {
-      setSettings(previous);
-      toast.error(err instanceof Error ? err.message : "Couldn't save the setting.");
-    }
+  function change(patch: Partial<CopilotSettings>) {
+    unsaved.current.push(patch);
+    setSettings(shown()); // show the choice at once
+    saving.current = saving.current.then(async () => {
+      try {
+        confirmed.current = await api.update(patch);
+        publishSettings(confirmed.current);
+        toast.success("Saved");
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Couldn't save the setting.");
+      } finally {
+        unsaved.current.splice(unsaved.current.indexOf(patch), 1);
+        setSettings(shown());
+      }
+    });
   }
 
   return (
@@ -130,7 +139,7 @@ function SettingsForm({ initial, api }: { initial: CopilotSettings; api: Setting
             label="Answer speed"
             choices={SPEEDS}
             value={settings.answer_speed}
-            onChange={(answer_speed) => void change({ answer_speed })}
+            onChange={(answer_speed) => change({ answer_speed })}
             icon={<ZapIcon className="size-4" aria-hidden />}
           />
         </CardContent>
@@ -148,7 +157,7 @@ function SettingsForm({ initial, api }: { initial: CopilotSettings; api: Setting
             label="Answer style"
             choices={STYLES}
             value={settings.answer_style}
-            onChange={(answer_style) => void change({ answer_style })}
+            onChange={(answer_style) => change({ answer_style })}
           />
         </CardContent>
       </Card>
@@ -168,7 +177,7 @@ function SettingsForm({ initial, api }: { initial: CopilotSettings; api: Setting
             label="Answer text size"
             choices={TEXT_SIZES}
             value={settings.mini_text_size}
-            onChange={(mini_text_size) => void change({ mini_text_size })}
+            onChange={(mini_text_size) => change({ mini_text_size })}
             compact
           />
           <div className="flex items-start justify-between gap-4 rounded-lg border p-4">
@@ -181,7 +190,7 @@ function SettingsForm({ initial, api }: { initial: CopilotSettings; api: Setting
             <Switch
               id="show-live-words"
               checked={settings.show_live_words}
-              onCheckedChange={(show_live_words) => void change({ show_live_words })}
+              onCheckedChange={(show_live_words) => change({ show_live_words })}
             />
           </div>
         </CardContent>

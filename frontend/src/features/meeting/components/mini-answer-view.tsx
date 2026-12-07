@@ -119,6 +119,8 @@ export function MiniAnswerView({
           <Button
             size="sm"
             onClick={onAnswerNow}
+            // Nothing can be sent until the connection is back: don't swallow the request.
+            disabled={reconnecting}
             aria-keyshortcuts="A"
             title="Answer what the interviewer just said, even if it wasn't picked up as a question"
           >
@@ -145,7 +147,7 @@ export function MiniAnswerView({
             </>
           )}
         </div>
-        <AskBox onAsk={onAsk} />
+        <AskBox onAsk={onAsk} disabled={reconnecting} />
       </div>
     </main>
   );

@@ -41,6 +41,10 @@ class PreparedAnswer(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     origin: Mapped[PreparedOrigin] = mapped_column(str_enum(PreparedOrigin, "prepared_origin"))
     # The user rewrote the answer: never overwrite it with a generated one.
     edited: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # The answer style (CopilotSettings.answer_style) the text was written in. Null: unknown
+    # (written before styles existed). A generated answer in another style than the user's is
+    # rewritten, and not served meanwhile; one the user edited is theirs and always served.
+    answer_style: Mapped[str | None] = mapped_column(String(16))
     error_message: Mapped[str | None] = mapped_column(Text)
     embedding: Mapped[list[float] | None] = mapped_column(VECTOR(), deferred=True)
     embedding_model: Mapped[str | None] = mapped_column(String(128))

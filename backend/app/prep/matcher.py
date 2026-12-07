@@ -22,6 +22,8 @@ class PreparedHit:
     missing_information: list[str]
     evidence: list[dict[str, Any]]
     score: float
+    answer_style: str | None = None
+    edited: bool = False
 
 
 class PreparedMatcher:
@@ -82,6 +84,8 @@ class PreparedMatcher:
             missing_information=list(prepared.missing_information),
             evidence=list(prepared.evidence),
             score=score,
+            answer_style=prepared.answer_style,
+            edited=prepared.edited,
         )
 
     def _usable(self, project_id: uuid.UUID) -> list[Any]:

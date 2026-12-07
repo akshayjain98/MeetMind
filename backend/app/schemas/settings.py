@@ -2,11 +2,13 @@
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
 AnswerSpeed = Literal["fastest", "balanced", "careful"]
 AnswerStyle = Literal["script", "points"]
 MiniTextSize = Literal["normal", "large", "huge"]
+
+DEFAULT_ANSWER_STYLE: AnswerStyle = "script"
 
 
 class CopilotSettings(BaseModel):
@@ -17,11 +19,29 @@ class CopilotSettings(BaseModel):
     # finish, fewer wasted answers. balanced sits between (the server's configured defaults).
     answer_speed: AnswerSpeed = "balanced"
     # script: sentences to read out loud word for word. points: an opening line + bullet points.
-    answer_style: AnswerStyle = "script"
+    answer_style: AnswerStyle = DEFAULT_ANSWER_STYLE
     # Text size of the answer in the pop-out mini window.
     mini_text_size: MiniTextSize = "large"
     # Show the interviewer's words live in the mini window, as they are spoken.
     show_live_words: bool = True
+
+
+class CopilotSettingsUpdate(BaseModel):
+    """Only the settings to change. Each change is saved on its own, so two quick changes made
+    on the Settings page can't undo each other."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    answer_speed: AnswerSpeed | None = None
+    answer_style: AnswerStyle | None = None
+    mini_text_size: MiniTextSize | None = None
+    show_live_words: bool | None = None
+
+    @model_validator(mode="after")
+    def _no_nulls(self) -> "CopilotSettingsUpdate":
+        if any(getattr(self, name) is None for name in self.model_fields_set):
+            raise ValueError("Settings can't be null.")
+        return self
 
 
 def load_settings(raw: dict[str, Any] | None) -> CopilotSettings:

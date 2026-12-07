@@ -8,9 +8,9 @@ import asyncio
 import contextlib
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from typing import Any, Literal
 
-from sqlalchemy import or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import undefer
 
@@ -22,6 +22,7 @@ from app.core.logging import get_logger
 from app.models import PreparedAnswer, PreparedOrigin, PreparedStatus, Project, UserProfile
 from app.providers.embeddings import EmbeddingError, EmbeddingProvider
 from app.providers.llm import LLMError, LLMProvider
+from app.schemas.settings import DEFAULT_ANSWER_STYLE
 
 logger = get_logger(__name__)
 
@@ -43,6 +44,15 @@ async def load_context(db: AsyncSession, project_id: uuid.UUID) -> CopilotContex
         )
     ).first()
     return build_context(row[1], row[0]) if row else None
+
+
+def _wrong_style(style: Any) -> Any:
+    """A generated answer written in another style than ``style`` (or in an unknown one)."""
+    return and_(
+        PreparedAnswer.edited.is_(False),
+        PreparedAnswer.answer_text != "",
+        PreparedAnswer.answer_style.is_distinct_from(style),
+    )
 
 
 def is_repeat(question: str, existing: list[str]) -> bool:
@@ -136,14 +146,21 @@ class PrepWorker:
     # --- jobs ---
 
     async def _recover(self) -> None:
-        """After a restart: finish pending rows; re-embed questions from another embedding model."""
+        """After a restart: finish pending rows; re-embed questions from another embedding model;
+        rewrite generated answers that aren't in their owner's answer style."""
+        user_style = func.coalesce(
+            UserProfile.copilot_settings["answer_style"].astext, DEFAULT_ANSWER_STYLE
+        )
         async with self._session_factory() as db:
             project_ids = await db.scalars(
                 select(PreparedAnswer.project_id)
+                .join(Project, Project.id == PreparedAnswer.project_id)
+                .join(UserProfile, UserProfile.id == Project.profile_id)
                 .where(
                     or_(
                         PreparedAnswer.status == PreparedStatus.PENDING,
                         PreparedAnswer.embedding_model.is_distinct_from(self._embedder.model_id),
+                        _wrong_style(user_style),
                     )
                 )
                 .distinct()
@@ -214,6 +231,7 @@ class PrepWorker:
                             PreparedAnswer.embedding_model.is_distinct_from(
                                 self._embedder.model_id
                             ),
+                            _wrong_style(context.answer_style),
                         ),
                     )
                     .order_by(PreparedAnswer.created_at)
@@ -234,7 +252,10 @@ class PrepWorker:
             )
             if row is None:
                 return
-            question, needs_answer = row.question, not row.edited and not row.answer_text
+            question = row.question
+            needs_answer = not row.edited and (
+                not row.answer_text or row.answer_style != context.answer_style
+            )
             needs_embedding = (
                 row.embedding is None or row.embedding_model != self._embedder.model_id
             )
@@ -268,6 +289,7 @@ class PrepWorker:
                 row.error_message = error
             else:
                 if answer is not None and not row.edited:
+                    row.answer_style = context.answer_style
                     row.answer_text = answer.text
                     row.missing_information = answer.missing_information
                     row.evidence = answer.evidence

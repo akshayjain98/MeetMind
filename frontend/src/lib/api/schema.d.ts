@@ -494,13 +494,16 @@ export interface paths {
         };
         /** Read Settings */
         get: operations["read_settings_api_v1_settings_get"];
-        /** Save Settings */
-        put: operations["save_settings_api_v1_settings_put"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Save Settings
+         * @description Change the settings given; the rest keep their saved values.
+         */
+        patch: operations["save_settings_api_v1_settings_patch"];
         trace?: never;
     };
 }
@@ -648,6 +651,21 @@ export interface components {
              * @default true
              */
             show_live_words: boolean;
+        };
+        /**
+         * CopilotSettingsUpdate
+         * @description Only the settings to change. Each change is saved on its own, so two quick changes made
+         *     on the Settings page can't undo each other.
+         */
+        CopilotSettingsUpdate: {
+            /** Answer Speed */
+            answer_speed?: ("fastest" | "balanced" | "careful") | null;
+            /** Answer Style */
+            answer_style?: ("script" | "points") | null;
+            /** Mini Text Size */
+            mini_text_size?: ("normal" | "large" | "huge") | null;
+            /** Show Live Words */
+            show_live_words?: boolean | null;
         };
         /** DocumentRead */
         DocumentRead: {
@@ -2861,7 +2879,7 @@ export interface operations {
             };
         };
     };
-    save_settings_api_v1_settings_put: {
+    save_settings_api_v1_settings_patch: {
         parameters: {
             query?: never;
             header?: never;
@@ -2870,7 +2888,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CopilotSettings"];
+                "application/json": components["schemas"]["CopilotSettingsUpdate"];
             };
         };
         responses: {

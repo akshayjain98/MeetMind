@@ -15,12 +15,13 @@ export const DEFAULT_SETTINGS: CopilotSettings = {
 
 export interface SettingsApi {
   get(): Promise<CopilotSettings>;
-  update(input: CopilotSettings): Promise<CopilotSettings>;
+  /** Change only the settings given; returns all of them as saved. */
+  update(change: Partial<CopilotSettings>): Promise<CopilotSettings>;
 }
 
 export function createSettingsApi(client: ApiClient = getApiClient()): SettingsApi {
   return {
     get: () => unwrap(client.GET("/api/v1/settings")),
-    update: (input) => unwrap(client.PUT("/api/v1/settings", { body: input })),
+    update: (change) => unwrap(client.PATCH("/api/v1/settings", { body: change })),
   };
 }

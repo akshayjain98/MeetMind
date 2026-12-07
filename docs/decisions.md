@@ -465,3 +465,21 @@ stays one click away behind a help button; dismissing it is remembered in `local
 - **Which answer the live controls act on.** The mini window, the status strip and the hotkeys
   follow the newest spoken answer. A lookup typed during it shows underneath and never pushes it
   away. Stop targets the spoken answer while it is being written, then the lookup.
+
+### D66. Prepared answers follow the answer style; settings save one change at a time
+- **Style of prepared answers.** A prepared answer records the style it was written in
+  (`prepared_answers.answer_style`). The live copilot doesn't serve a generated one in the other
+  style; it generates instead. Changing the style re-queues every project's prep, so those
+  answers are rewritten. Answers the user edited are theirs and are served as they are. Rows from
+  before this change have no style, so they're rewritten once, picked up by the prep worker's
+  recovery at startup.
+- **Existing users keep points.** Migration 0008 gives profiles that never chose a style the
+  layout they had before D62 (`points`). New users still start on `script`.
+- **`PATCH /settings`** takes only the settings to change; the rest keep their saved values. The
+  Settings page sends its saves one at a time, so quick changes can't arrive out of order. If one
+  fails, only that setting goes back.
+- **"Answer now" during an earlier turn.** If a turn is still being handled when the user presses
+  it, the pending turn is flagged, so whichever call takes those segments answers them. Before,
+  the pause's own task could take them unforced, and detection could drop the request silently.
+- **Reconnecting.** "Answer now" and the lookup box are disabled until the connection is back,
+  instead of silently dropping what was sent. Text already typed stays in the box.
